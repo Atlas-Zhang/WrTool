@@ -1,5 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
+import { authReady, initializeAuth, isAuthenticated } from './lib/auth'
+
 export const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
@@ -11,6 +13,7 @@ export const router = createRouter({
     {
       path: '/login',
       name: 'login',
+      meta: { public: true },
       component: () => import('./views/LoginView.vue'),
     },
     {
@@ -34,4 +37,23 @@ export const router = createRouter({
       component: () => import('./views/ThemeView.vue'),
     },
   ],
+})
+
+let authPromise: Promise<void> | null = null
+
+router.beforeEach(async (to) => {
+  if (!authReady.value) {
+    authPromise ??= initializeAuth()
+    await authPromise
+  }
+
+  if (to.meta.public) {
+    return isAuthenticated.value ? { name: 'home' } : true
+  }
+
+  if (!isAuthenticated.value) {
+    return { name: 'login', query: { redirect: to.fullPath } }
+  }
+
+  return true
 })
