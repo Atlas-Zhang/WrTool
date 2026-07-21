@@ -1,0 +1,46 @@
+# AGENTS.md
+
+## Project Goal
+
+Build a private writing website deployed as a static Vue app on GitHub Pages, with Supabase providing Auth, PostgreSQL persistence, Row Level Security, and Edge Functions.
+
+## Architecture Decisions
+
+- Frontend: Vite, Vue 3, TypeScript.
+- Styling: CSS variables and component-scoped styles.
+- Rich text editor: TipTap, storing document content as JSON.
+- Auth: Supabase OAuth only, with GitHub and Google providers enabled.
+- Persistence: Supabase Postgres with RLS. Users can only read and write their own records.
+- Server-side logic: Supabase Edge Functions where protected logic or secrets are required.
+- Logging: persist audit events in a Supabase `audit_logs` table, scoped per user.
+- Deployment: GitHub Pages for the static frontend; GitHub Actions for CI/deploy.
+
+## Security Rules
+
+- Never expose database URLs, passwords, service-role keys, or direct Postgres credentials in frontend code.
+- Frontend may use only `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
+- Sensitive values belong in GitHub repository secrets or Supabase function secrets.
+- Database authorization must be enforced through Supabase RLS policies, not only frontend checks.
+
+## Git Workflow
+
+- The repository must be initialized before implementation work.
+- Commit after every coherent change that updates code, static assets, schema, or documentation.
+- Do not combine unrelated feature work in the same commit.
+
+## Current Product Scope
+
+- Private authenticated notes/articles.
+- Every logged-in user can read and write only their own content.
+- Article states: `draft` and `archived`.
+- Article list, archive list, editor, version history, yearly/monthly statistics, and theme settings.
+- Automatic debounced draft persistence and manual version rollback.
+
+## Out of Scope for the First Version
+
+- Public article publishing.
+- Password login.
+- Comments.
+- Multi-user collaboration on one document.
+- Binary media upload.
+- Full-text search.
