@@ -1,0 +1,149 @@
+<script setup lang="ts">
+import { onMounted, reactive, ref, watch } from 'vue'
+
+import AppShell from '@/components/AppShell.vue'
+import { user } from '@/lib/auth'
+import { applyTheme, defaultTheme, getTheme, saveTheme } from '@/lib/theme'
+
+const saved = ref('Loaded')
+const theme = reactive({ ...defaultTheme })
+let saveTimer: number | undefined
+
+onMounted(async () => {
+  if (!user.value) return
+  const existing = await getTheme(user.value.id)
+  Object.assign(theme, existing ?? defaultTheme)
+  applyTheme(theme)
+})
+
+watch(
+  theme,
+  () => {
+    applyTheme(theme)
+    saved.value = 'Theme changed'
+    window.clearTimeout(saveTimer)
+    saveTimer = window.setTimeout(async () => {
+      if (!user.value) return
+      saved.value = 'Saving...'
+      await saveTheme(user.value.id, theme)
+      saved.value = 'Saved'
+    }, 700)
+  },
+  { deep: true },
+)
+</script>
+
+<template>
+  <AppShell>
+    <header class="header">
+      <h1>Theme</h1>
+      <p>{{ saved }}</p>
+    </header>
+
+    <section class="settings">
+      <label>
+        Mode
+        <select v-model="theme.mode">
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+          <option value="reader">Reader</option>
+        </select>
+      </label>
+      <label>
+        Accent
+        <input v-model="theme.accent" type="color" />
+      </label>
+      <label>
+        Font
+        <select v-model="theme.font_family">
+          <option value='Georgia, "Times New Roman", serif'>Serif</option>
+          <option value='Inter, ui-sans-serif, system-ui, sans-serif'>Sans</option>
+          <option value='"SFMono-Regular", Consolas, monospace'>Mono</option>
+        </select>
+      </label>
+      <label>
+        Font size
+        <input v-model.number="theme.font_size" type="range" min="15" max="24" />
+      </label>
+      <label>
+        Reading width
+        <input v-model.number="theme.reading_width" type="range" min="560" max="980" step="20" />
+      </label>
+    </section>
+
+    <article class="preview">
+      <h2>Preview</h2>
+      <p>The editor uses these values for writing and reading. Settings are stored per account.</p>
+    </article>
+  </AppShell>
+</template>
+
+<style scoped>
+.header {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 22px;
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: 30px;
+}
+
+p {
+  color: var(--muted);
+}
+
+.settings {
+  display: grid;
+  max-width: 680px;
+  gap: 14px;
+}
+
+label {
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 14px;
+  color: var(--muted);
+}
+
+select,
+input[type='range'] {
+  width: 100%;
+}
+
+input[type='color'] {
+  width: 64px;
+  height: 40px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+}
+
+.preview {
+  max-width: var(--reading-width);
+  margin-top: 24px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--reading-font);
+  font-size: var(--reading-size);
+  line-height: 1.7;
+  padding: 24px;
+}
+
+.preview h2 {
+  margin-bottom: 8px;
+}
+</style>

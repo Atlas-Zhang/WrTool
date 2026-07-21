@@ -1,0 +1,116 @@
+<script setup lang="ts">
+import { Edit3, Plus } from 'lucide-vue-next'
+import { onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+
+import AppShell from '@/components/AppShell.vue'
+import { createArticle, listArticles } from '@/lib/articles'
+import { user } from '@/lib/auth'
+import type { Article } from '@/lib/types'
+
+const router = useRouter()
+const articles = ref<Article[]>([])
+const loading = ref(true)
+const creating = ref(false)
+
+async function load() {
+  loading.value = true
+  articles.value = await listArticles('draft')
+  loading.value = false
+}
+
+async function createNew() {
+  if (!user.value) return
+  creating.value = true
+  const article = await createArticle(user.value.id)
+  creating.value = false
+  await router.push(`/articles/${article.id}`)
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <AppShell>
+    <header class="toolbar">
+      <div>
+        <h1>Articles</h1>
+        <p>{{ articles.length }} active drafts</p>
+      </div>
+      <button type="button" :disabled="creating" @click="createNew"><Plus :size="18" />New</button>
+    </header>
+
+    <section v-if="loading" class="empty">Loading articles...</section>
+    <section v-else-if="articles.length === 0" class="empty">No drafts yet.</section>
+    <section v-else class="list">
+      <RouterLink v-for="article in articles" :key="article.id" class="row" :to="`/articles/${article.id}`">
+        <div>
+          <h2>{{ article.title || 'Untitled' }}</h2>
+          <p>Updated {{ new Date(article.updated_at).toLocaleString() }}</p>
+        </div>
+        <Edit3 :size="18" />
+      </RouterLink>
+    </section>
+  </AppShell>
+</template>
+
+<style scoped>
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 22px;
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: 30px;
+}
+
+p {
+  color: var(--muted);
+}
+
+button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+}
+
+.list {
+  display: grid;
+  gap: 10px;
+}
+
+.row,
+.empty {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 16px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  text-decoration: none;
+}
+
+.row h2 {
+  margin-bottom: 6px;
+  font-size: 18px;
+}
+
+.empty {
+  color: var(--muted);
+}
+</style>

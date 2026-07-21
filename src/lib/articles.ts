@@ -6,7 +6,7 @@ export const emptyDoc: Json = {
   content: [{ type: 'paragraph' }],
 }
 
-export async function listArticles(status: ArticleStatus = 'draft') {
+export async function listArticles(status: ArticleStatus = 'draft'): Promise<Article[]> {
   const { data, error } = await supabase
     .from('articles')
     .select('*')
@@ -14,16 +14,16 @@ export async function listArticles(status: ArticleStatus = 'draft') {
     .order('updated_at', { ascending: false })
 
   if (error) throw error
-  return data
+  return data as Article[]
 }
 
-export async function getArticle(id: string) {
+export async function getArticle(id: string): Promise<Article> {
   const { data, error } = await supabase.from('articles').select('*').eq('id', id).single()
   if (error) throw error
-  return data
+  return data as Article
 }
 
-export async function createArticle(userId: string) {
+export async function createArticle(userId: string): Promise<Article> {
   const article = {
     user_id: userId,
     title: 'Untitled',
@@ -34,10 +34,10 @@ export async function createArticle(userId: string) {
   const { data, error } = await supabase.from('articles').insert(article).select('*').single()
   if (error) throw error
   await writeAudit('article_created', 'article', data.id)
-  return data
+  return data as Article
 }
 
-export async function saveArticle(article: Pick<Article, 'id' | 'title' | 'content'>) {
+export async function saveArticle(article: Pick<Article, 'id' | 'title' | 'content'>): Promise<Article> {
   const { data, error } = await supabase
     .from('articles')
     .update({
@@ -52,10 +52,10 @@ export async function saveArticle(article: Pick<Article, 'id' | 'title' | 'conte
   if (error) throw error
   await createVersion(data)
   await writeAudit('article_updated', 'article', data.id)
-  return data
+  return data as Article
 }
 
-export async function archiveArticle(id: string) {
+export async function archiveArticle(id: string): Promise<Article> {
   const { data, error } = await supabase
     .from('articles')
     .update({ status: 'archived', updated_at: new Date().toISOString() })
@@ -65,10 +65,10 @@ export async function archiveArticle(id: string) {
 
   if (error) throw error
   await writeAudit('article_archived', 'article', id)
-  return data
+  return data as Article
 }
 
-export async function restoreArticle(id: string) {
+export async function restoreArticle(id: string): Promise<Article> {
   const { data, error } = await supabase
     .from('articles')
     .update({ status: 'draft', updated_at: new Date().toISOString() })
@@ -78,10 +78,10 @@ export async function restoreArticle(id: string) {
 
   if (error) throw error
   await writeAudit('article_restored', 'article', id)
-  return data
+  return data as Article
 }
 
-export async function listVersions(articleId: string) {
+export async function listVersions(articleId: string): Promise<ArticleVersion[]> {
   const { data, error } = await supabase
     .from('article_versions')
     .select('*')
@@ -89,10 +89,10 @@ export async function listVersions(articleId: string) {
     .order('created_at', { ascending: false })
 
   if (error) throw error
-  return data
+  return data as ArticleVersion[]
 }
 
-export async function rollbackToVersion(version: ArticleVersion) {
+export async function rollbackToVersion(version: ArticleVersion): Promise<Article> {
   const { data, error } = await supabase
     .from('articles')
     .update({
@@ -107,17 +107,17 @@ export async function rollbackToVersion(version: ArticleVersion) {
   if (error) throw error
   await createVersion(data)
   await writeAudit('article_rolled_back', 'article', version.article_id, { version_id: version.id })
-  return data
+  return data as Article
 }
 
-export async function getArticleStats() {
+export async function getArticleStats(): Promise<Array<Pick<Article, 'id' | 'created_at' | 'updated_at' | 'status'>>> {
   const { data, error } = await supabase
     .from('articles')
     .select('id, created_at, updated_at, status')
     .order('created_at', { ascending: false })
 
   if (error) throw error
-  return data
+  return data as Array<Pick<Article, 'id' | 'created_at' | 'updated_at' | 'status'>>
 }
 
 async function createVersion(article: Article) {

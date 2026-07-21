@@ -10,13 +10,16 @@ export const defaultTheme = {
   reading_width: 760,
 }
 
-export async function getTheme(userId: string) {
+export async function getTheme(userId: string): Promise<ThemeSettings | null> {
   const { data, error } = await supabase.from('themes').select('*').eq('user_id', userId).maybeSingle()
   if (error) throw error
-  return data
+  return data as ThemeSettings | null
 }
 
-export async function saveTheme(userId: string, theme: Omit<ThemeSettings, 'id' | 'user_id' | 'updated_at'>) {
+export async function saveTheme(
+  userId: string,
+  theme: Omit<ThemeSettings, 'id' | 'user_id' | 'updated_at'>,
+): Promise<ThemeSettings> {
   const { data, error } = await supabase
     .from('themes')
     .upsert({ user_id: userId, ...theme, updated_at: new Date().toISOString() }, { onConflict: 'user_id' })
@@ -25,7 +28,7 @@ export async function saveTheme(userId: string, theme: Omit<ThemeSettings, 'id' 
 
   if (error) throw error
   await writeAudit('theme_updated', 'theme', data.id)
-  return data
+  return data as ThemeSettings
 }
 
 export function applyTheme(theme: Pick<ThemeSettings, 'mode' | 'accent' | 'font_family' | 'font_size' | 'reading_width'>) {
