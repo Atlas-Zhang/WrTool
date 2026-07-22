@@ -8,7 +8,7 @@ Build a private writing website deployed as a static Vue app on GitHub Pages, wi
 
 - Frontend: Vite, Vue 3, TypeScript.
 - Styling: CSS variables and component-scoped styles.
-- Editor: Markdown textarea with sanitized live preview, storing content as text.
+- Editor: Typora-like Toast UI editor with WYSIWYG as the default mode and Markdown source mode available.
 - Auth: Supabase OAuth only, with GitHub and Google providers enabled.
 - Persistence: Supabase Postgres with RLS. Users can only read and write their own records.
 - Server-side logic: Supabase Edge Functions where protected logic or secrets are required.
@@ -33,7 +33,7 @@ Build a private writing website deployed as a static Vue app on GitHub Pages, wi
 - Private authenticated notes/articles.
 - Every logged-in user can read and write only their own content.
 - Article states: `draft` and `archived`.
-- Article list, archive list, Markdown editor, live preview, yearly/monthly statistics, and theme settings.
+- Article list, archive list, Typora-like editor, Markdown source mode, yearly/monthly statistics, and theme settings.
 - Automatic debounced draft persistence with low-frequency background snapshots.
 
 ## Out of Scope for the First Version
