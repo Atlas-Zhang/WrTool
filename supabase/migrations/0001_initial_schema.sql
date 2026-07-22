@@ -4,18 +4,32 @@ create table if not exists public.articles (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
   title text not null default 'Untitled',
-  content jsonb not null default '{"type":"doc","content":[{"type":"paragraph"}]}'::jsonb,
+  content text not null default '',
   status text not null default 'draft' check (status in ('draft', 'archived')),
+  word_count integer not null default 0,
+  image_count integer not null default 0,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
-create table if not exists public.article_versions (
+create table if not exists public.draft_snapshots (
   id uuid primary key default gen_random_uuid(),
   article_id uuid not null references public.articles(id) on delete cascade,
   user_id uuid not null references auth.users(id) on delete cascade,
   title text not null,
-  content jsonb not null,
+  content text not null,
+  word_count integer not null default 0,
+  image_count integer not null default 0,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.article_images (
+  id uuid primary key default gen_random_uuid(),
+  article_id uuid not null references public.articles(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  storage_path text not null,
+  public_url text not null,
+  alt_text text not null default '',
   created_at timestamptz not null default now()
 );
 
@@ -41,7 +55,8 @@ create table if not exists public.audit_logs (
 );
 
 create index if not exists articles_user_status_updated_idx on public.articles(user_id, status, updated_at desc);
-create index if not exists article_versions_article_created_idx on public.article_versions(article_id, created_at desc);
+create index if not exists draft_snapshots_article_created_idx on public.draft_snapshots(article_id, created_at desc);
+create index if not exists article_images_article_created_idx on public.article_images(article_id, created_at desc);
 create index if not exists audit_logs_user_created_idx on public.audit_logs(user_id, created_at desc);
 
 create or replace function public.set_updated_at()
@@ -65,7 +80,8 @@ before update on public.themes
 for each row execute function public.set_updated_at();
 
 alter table public.articles enable row level security;
-alter table public.article_versions enable row level security;
+alter table public.draft_snapshots enable row level security;
+alter table public.article_images enable row level security;
 alter table public.themes enable row level security;
 alter table public.audit_logs enable row level security;
 
@@ -86,17 +102,32 @@ create policy "Users can delete own articles"
 on public.articles for delete
 using (auth.uid() = user_id);
 
-create policy "Users can select own article versions"
-on public.article_versions for select
+create policy "Users can select own draft snapshots"
+on public.draft_snapshots for select
 using (auth.uid() = user_id);
 
-create policy "Users can insert own article versions"
-on public.article_versions for insert
+create policy "Users can insert own draft snapshots"
+on public.draft_snapshots for insert
 with check (
   auth.uid() = user_id
   and exists (
     select 1 from public.articles
-    where articles.id = article_versions.article_id
+    where articles.id = draft_snapshots.article_id
+      and articles.user_id = auth.uid()
+  )
+);
+
+create policy "Users can select own article images"
+on public.article_images for select
+using (auth.uid() = user_id);
+
+create policy "Users can insert own article images"
+on public.article_images for insert
+with check (
+  auth.uid() = user_id
+  and exists (
+    select 1 from public.articles
+    where articles.id = article_images.article_id
       and articles.user_id = auth.uid()
   )
 );
@@ -121,3 +152,21 @@ using (auth.uid() = user_id);
 create policy "Users can insert own audit logs"
 on public.audit_logs for insert
 with check (auth.uid() = user_id);
+
+insert into storage.buckets (id, name, public)
+values ('article-images', 'article-images', true)
+on conflict (id) do nothing;
+
+create policy "Users can upload own article images"
+on storage.objects for insert
+with check (
+  bucket_id = 'article-images'
+  and auth.uid()::text = (storage.foldername(name))[1]
+);
+
+create policy "Users can read own article images"
+on storage.objects for select
+using (
+  bucket_id = 'article-images'
+  and auth.uid()::text = (storage.foldername(name))[1]
+);

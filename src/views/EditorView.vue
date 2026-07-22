@@ -1,81 +1,88 @@
 <script setup lang="ts">
-import Placeholder from '@tiptap/extension-placeholder'
-import StarterKit from '@tiptap/starter-kit'
-import { EditorContent, useEditor } from '@tiptap/vue-3'
-import { Archive, Bold, Heading2, Italic, RotateCcw, Save } from 'lucide-vue-next'
+import DOMPurify from 'dompurify'
+import { Archive, Eye, ImagePlus, Save, SplitSquareHorizontal } from 'lucide-vue-next'
+import MarkdownIt from 'markdown-it'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import AppShell from '@/components/AppShell.vue'
-import { archiveArticle, getArticle, listVersions, rollbackToVersion, saveArticle } from '@/lib/articles'
-import type { Article, ArticleVersion, Json } from '@/lib/types'
+import {
+  archiveArticle,
+  createDraftSnapshot,
+  getArticle,
+  getContentStats,
+  saveArticle,
+  uploadArticleImage,
+} from '@/lib/articles'
+import type { Article } from '@/lib/types'
 
-type VersionListItem = Omit<ArticleVersion, 'content'> & { content: unknown }
+type ViewMode = 'split' | 'preview'
 
 const route = useRoute()
 const router = useRouter()
-const article = ref<Article | null>(null)
-const versions = ref<VersionListItem[]>([])
-const title = ref('')
-const status = ref('Loading...')
-const saving = ref(false)
-let saveTimer: number | undefined
-let applyingRemoteContent = false
-
-const editor = useEditor({
-  extensions: [
-    StarterKit,
-    Placeholder.configure({
-      placeholder: 'Start writing...',
-    }),
-  ],
-  content: '',
-  editorProps: {
-    attributes: {
-      class: 'editor-surface',
-    },
-  },
-  onUpdate: () => scheduleSave(),
+const markdown = new MarkdownIt({
+  html: false,
+  linkify: true,
+  typographer: true,
 })
 
-const canSave = computed(() => Boolean(article.value && editor.value))
+const article = ref<Article | null>(null)
+const title = ref('')
+const content = ref('')
+const status = ref('Loading...')
+const saving = ref(false)
+const uploading = ref(false)
+const viewMode = ref<ViewMode>('split')
+let saveTimer: number | undefined
+let snapshotTimer: number | undefined
+
+const previewHtml = computed(() => DOMPurify.sanitize(markdown.render(content.value)))
+const stats = computed(() => getContentStats(content.value))
+const canSave = computed(() => Boolean(article.value && !saving.value))
 
 async function load() {
-  const id = String(route.params.id)
-  const loaded = await getArticle(id)
+  const loaded = await getArticle(String(route.params.id))
   article.value = loaded
   title.value = loaded.title
-  applyingRemoteContent = true
-  editor.value?.commands.setContent(loaded.content as never)
-  applyingRemoteContent = false
-  versions.value = await loadVersionItems(id)
+  content.value = loaded.content
   status.value = 'Saved'
 }
 
 function scheduleSave() {
-  if (applyingRemoteContent) return
   status.value = 'Draft changed'
   window.clearTimeout(saveTimer)
   saveTimer = window.setTimeout(() => {
     void persist()
-  }, 1200)
+  }, 800)
+}
+
+function scheduleSnapshot() {
+  window.clearTimeout(snapshotTimer)
+  snapshotTimer = window.setTimeout(() => {
+    void snapshot()
+  }, 60000)
 }
 
 async function persist() {
-  if (!article.value || !editor.value || saving.value) return
+  if (!article.value || saving.value) return
   saving.value = true
   status.value = 'Saving...'
-  const current = article.value
   const saved = await saveArticle({
-    id: current.id,
+    id: article.value.id,
     title: title.value.trim() || 'Untitled',
-    content: editor.value.getJSON() as unknown as Json,
+    content: content.value,
   })
   article.value = saved
   title.value = saved.title
-  versions.value = await loadVersionItems(saved.id)
   status.value = `Saved ${new Date().toLocaleTimeString()}`
   saving.value = false
+}
+
+async function snapshot() {
+  if (!article.value) return
+  await persist()
+  if (!article.value) return
+  await createDraftSnapshot(article.value)
 }
 
 async function archiveCurrent() {
@@ -85,76 +92,80 @@ async function archiveCurrent() {
   await router.push('/')
 }
 
-async function rollback(version: VersionListItem) {
-  const rolledBack = await rollbackToVersion(version as ArticleVersion)
-  article.value = rolledBack
-  title.value = rolledBack.title
-  applyingRemoteContent = true
-  editor.value?.commands.setContent(rolledBack.content as never)
-  applyingRemoteContent = false
-  versions.value = await loadVersionItems(rolledBack.id)
-  status.value = 'Rolled back'
+async function uploadImage(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file || !article.value) return
+  uploading.value = true
+  const image = await uploadArticleImage(article.value, file)
+  const imageMarkdown = `![${image.alt_text}](${image.public_url})`
+  content.value = content.value ? `${content.value}\n\n${imageMarkdown}\n` : `${imageMarkdown}\n`
+  uploading.value = false
+  input.value = ''
 }
 
-async function loadVersionItems(articleId: string): Promise<VersionListItem[]> {
-  return (await listVersions(articleId)) as VersionListItem[]
-}
-
-watch(title, scheduleSave)
+watch([title, content], () => {
+  scheduleSave()
+  scheduleSnapshot()
+})
 onMounted(load)
-onBeforeUnmount(() => window.clearTimeout(saveTimer))
+onBeforeUnmount(() => {
+  window.clearTimeout(saveTimer)
+  window.clearTimeout(snapshotTimer)
+})
 </script>
 
 <template>
   <AppShell>
-    <div class="editor-page">
-      <section class="writer">
-        <header class="editor-toolbar">
-          <input v-model="title" aria-label="Article title" class="title" />
-          <div class="controls">
-            <button type="button" title="Bold" @click="editor?.chain().focus().toggleBold().run()"><Bold :size="18" /></button>
-            <button type="button" title="Italic" @click="editor?.chain().focus().toggleItalic().run()"><Italic :size="18" /></button>
-            <button type="button" title="Heading" @click="editor?.chain().focus().toggleHeading({ level: 2 }).run()">
-              <Heading2 :size="18" />
-            </button>
-            <button type="button" title="Save now" :disabled="!canSave || saving" @click="persist"><Save :size="18" /></button>
-            <button type="button" title="Archive" :disabled="!article" @click="archiveCurrent"><Archive :size="18" /></button>
-          </div>
-        </header>
-        <EditorContent :editor="editor" />
-        <footer class="status">{{ status }}</footer>
-      </section>
+    <section class="writer">
+      <header class="editor-header">
+        <input v-model="title" aria-label="Article title" class="title" />
+        <div class="meta">
+          <span>{{ stats.wordCount }} words</span>
+          <span>{{ stats.imageCount }} images</span>
+          <span>{{ status }}</span>
+        </div>
+      </header>
 
-      <aside class="versions">
-        <h2>Versions</h2>
-        <p v-if="versions.length === 0">No saved versions yet.</p>
-        <button v-for="version in versions" :key="version.id" type="button" class="version" @click="rollback(version)">
-          <span>{{ version.title || 'Untitled' }}</span>
-          <small>{{ new Date(version.created_at).toLocaleString() }}</small>
-          <RotateCcw :size="16" />
+      <div class="toolbar">
+        <button type="button" :class="{ active: viewMode === 'split' }" title="Split view" @click="viewMode = 'split'">
+          <SplitSquareHorizontal :size="18" />
         </button>
-      </aside>
-    </div>
+        <button type="button" :class="{ active: viewMode === 'preview' }" title="Preview only" @click="viewMode = 'preview'">
+          <Eye :size="18" />
+        </button>
+        <label class="icon-button" title="Upload image">
+          <ImagePlus :size="18" />
+          <input type="file" accept="image/*" :disabled="uploading || !article" @change="uploadImage" />
+        </label>
+        <button type="button" title="Save now" :disabled="!canSave" @click="persist"><Save :size="18" /></button>
+        <button type="button" title="Archive" :disabled="!article" @click="archiveCurrent"><Archive :size="18" /></button>
+      </div>
+
+      <div class="workspace" :class="viewMode">
+        <textarea
+          v-if="viewMode === 'split'"
+          v-model="content"
+          aria-label="Markdown editor"
+          class="markdown-input"
+          spellcheck="true"
+          placeholder="Write Markdown here..."
+        />
+        <article class="preview" v-html="previewHtml"></article>
+      </div>
+    </section>
   </AppShell>
 </template>
 
 <style scoped>
-.editor-page {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
-  gap: 24px;
-}
-
-.writer,
-.versions {
+.writer {
   min-width: 0;
 }
 
-.editor-toolbar {
+.editor-header {
   display: grid;
-  gap: 14px;
-  margin: 0 auto 16px;
-  max-width: var(--reading-width);
+  gap: 10px;
+  margin-bottom: 14px;
 }
 
 .title {
@@ -169,23 +180,60 @@ onBeforeUnmount(() => window.clearTimeout(saveTimer))
   padding: 8px 0;
 }
 
-.controls {
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.toolbar {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  margin-bottom: 16px;
 }
 
-.controls button {
+.toolbar button,
+.icon-button {
   display: grid;
   width: 40px;
   height: 40px;
   place-items: center;
 }
 
-:deep(.editor-surface) {
-  min-height: 58vh;
-  max-width: var(--reading-width);
-  margin: 0 auto;
+.toolbar .active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.icon-button {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.icon-button input {
+  display: none;
+}
+
+.workspace {
+  display: grid;
+  min-height: 68vh;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.workspace.preview {
+  grid-template-columns: minmax(0, var(--reading-width));
+  justify-content: center;
+}
+
+.markdown-input,
+.preview {
+  min-width: 0;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
@@ -193,73 +241,43 @@ onBeforeUnmount(() => window.clearTimeout(saveTimer))
   font-family: var(--reading-font);
   font-size: var(--reading-size);
   line-height: 1.7;
+  padding: 24px;
+}
+
+.markdown-input {
+  min-height: 68vh;
+  resize: vertical;
   outline: none;
-  padding: 28px;
 }
 
-:deep(.editor-surface p.is-editor-empty:first-child::before) {
-  content: attr(data-placeholder);
-  float: left;
-  height: 0;
-  color: var(--muted);
-  pointer-events: none;
+.preview {
+  overflow-wrap: anywhere;
 }
 
-.status {
-  max-width: var(--reading-width);
-  margin: 10px auto 0;
-  color: var(--muted);
-  font-size: 13px;
+.preview :deep(h1),
+.preview :deep(h2),
+.preview :deep(h3) {
+  line-height: 1.25;
 }
 
-.versions {
-  border-left: 1px solid var(--border);
-  padding-left: 20px;
+.preview :deep(img) {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
 }
 
-.versions h2 {
-  margin: 0 0 12px;
-  font-size: 20px;
+.preview :deep(pre) {
+  overflow-x: auto;
+  border-radius: 8px;
+  background: var(--surface-alt);
+  padding: 14px;
 }
 
-.versions p {
-  color: var(--muted);
-}
-
-.version {
-  display: grid;
-  width: 100%;
-  grid-template-columns: minmax(0, 1fr) 20px;
-  gap: 4px 10px;
-  margin-bottom: 8px;
-  padding: 10px;
-  text-align: left;
-}
-
-.version span,
-.version small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.version small {
-  color: var(--muted);
-}
-
-.version svg {
-  grid-row: span 2;
-  align-self: center;
-}
-
-@media (max-width: 1000px) {
-  .editor-page {
+@media (max-width: 980px) {
+  .workspace,
+  .workspace.preview {
     grid-template-columns: 1fr;
-  }
-
-  .versions {
-    border-left: 0;
-    padding-left: 0;
   }
 }
 </style>

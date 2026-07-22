@@ -1,13 +1,15 @@
 # WrTool
 
-Private writing app built with Vue 3, TypeScript, TipTap, and Supabase.
+Private writing app built with Vue 3, TypeScript, Markdown, and Supabase.
 
 ## Features
 
 - GitHub and Google OAuth through Supabase Auth.
 - Private per-user articles with `draft` and `archived` states.
-- Rich text editing with debounced autosave.
-- Version history and rollback.
+- Markdown editing with sanitized live preview.
+- Debounced autosave targeting roughly one second of possible data loss.
+- Image uploads through Supabase Storage.
+- Live word and image counts in the editor.
 - Monthly and yearly writing statistics.
 - Per-user theme settings.
 - Persistent audit logs through a Supabase Edge Function with RLS table fallback.
@@ -16,7 +18,7 @@ Private writing app built with Vue 3, TypeScript, TipTap, and Supabase.
 
 1. Create a Supabase project.
 2. Enable GitHub and Google OAuth providers in Supabase Auth.
-3. Run the SQL in `supabase/migrations/0001_initial_schema.sql`.
+3. Run the SQL migrations in `supabase/migrations`. For an existing database that already ran `0001_initial_schema.sql`, run `0002_markdown_editor_and_images.sql`.
 4. Copy `.env.example` to `.env` and fill:
 
 ```bash
@@ -41,6 +43,14 @@ supabase functions deploy audit-log
 ```
 
 The function uses Supabase-managed `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` secrets. The frontend writes directly to `audit_logs` under RLS by default. Set `VITE_AUDIT_LOG_VIA_FUNCTION=true` only after the function is deployed and responding correctly.
+
+## Storage
+
+The migrations create a public `article-images` bucket and object policies scoped by user id. Uploaded image paths are stored as:
+
+```text
+{user_id}/{article_id}/{uuid}.{extension}
+```
 
 ## GitHub Pages
 

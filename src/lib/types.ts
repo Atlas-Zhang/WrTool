@@ -6,31 +6,41 @@ export type AuditAction =
   | 'article_updated'
   | 'article_archived'
   | 'article_restored'
-  | 'article_rolled_back'
+  | 'draft_snapshotted'
+  | 'image_uploaded'
   | 'theme_updated'
   | 'signed_in'
-
-export interface EditorDoc {
-  type: 'doc'
-  content?: Json[]
-}
 
 export interface Article {
   id: string
   user_id: string
   title: string
-  content: Json
+  content: string
   status: ArticleStatus
+  word_count: number
+  image_count: number
   created_at: string
   updated_at: string
 }
 
-export interface ArticleVersion {
+export interface DraftSnapshot {
   id: string
   article_id: string
   user_id: string
   title: string
-  content: Json
+  content: string
+  word_count: number
+  image_count: number
+  created_at: string
+}
+
+export interface ArticleImage {
+  id: string
+  article_id: string
+  user_id: string
+  storage_path: string
+  public_url: string
+  alt_text: string
   created_at: string
 }
 
@@ -67,9 +77,14 @@ export interface Database {
         }
         Update: Partial<Omit<Article, 'id' | 'user_id' | 'created_at'>>
       }
-      article_versions: {
-        Row: ArticleVersion
-        Insert: Omit<ArticleVersion, 'id' | 'created_at'> & { id?: string; created_at?: string }
+      draft_snapshots: {
+        Row: DraftSnapshot
+        Insert: Omit<DraftSnapshot, 'id' | 'created_at'> & { id?: string; created_at?: string }
+        Update: never
+      }
+      article_images: {
+        Row: ArticleImage
+        Insert: Omit<ArticleImage, 'id' | 'created_at'> & { id?: string; created_at?: string }
         Update: never
       }
       themes: {

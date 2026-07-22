@@ -1,10 +1,7 @@
-import type { Article, ArticleStatus, ArticleVersion, Json } from './types'
+import type { Article, ArticleImage, ArticleStatus, DraftSnapshot, Json } from './types'
 import { supabase } from './supabase'
 
-export const emptyDoc: Json = {
-  type: 'doc',
-  content: [{ type: 'paragraph' }],
-}
+export const emptyDoc = ''
 
 export async function listArticles(status: ArticleStatus = 'draft'): Promise<Article[]> {
   const { data, error } = await supabase
@@ -29,6 +26,8 @@ export async function createArticle(userId: string): Promise<Article> {
     title: 'Untitled',
     content: emptyDoc,
     status: 'draft' as const,
+    word_count: 0,
+    image_count: 0,
   }
 
   const { data, error } = await supabase.from('articles').insert(article).select('*').single()
@@ -38,11 +37,14 @@ export async function createArticle(userId: string): Promise<Article> {
 }
 
 export async function saveArticle(article: Pick<Article, 'id' | 'title' | 'content'>): Promise<Article> {
+  const stats = getContentStats(article.content)
   const { data, error } = await supabase
     .from('articles')
     .update({
       title: article.title,
       content: article.content,
+      word_count: stats.wordCount,
+      image_count: stats.imageCount,
       updated_at: new Date().toISOString(),
     })
     .eq('id', article.id)
@@ -50,7 +52,6 @@ export async function saveArticle(article: Pick<Article, 'id' | 'title' | 'conte
     .single()
 
   if (error) throw error
-  await createVersion(data)
   await writeAudit('article_updated', 'article', data.id)
   return data as Article
 }
@@ -81,33 +82,15 @@ export async function restoreArticle(id: string): Promise<Article> {
   return data as Article
 }
 
-export async function listVersions(articleId: string): Promise<ArticleVersion[]> {
+export async function listSnapshots(articleId: string): Promise<DraftSnapshot[]> {
   const { data, error } = await supabase
-    .from('article_versions')
+    .from('draft_snapshots')
     .select('*')
     .eq('article_id', articleId)
     .order('created_at', { ascending: false })
 
   if (error) throw error
-  return data as ArticleVersion[]
-}
-
-export async function rollbackToVersion(version: ArticleVersion): Promise<Article> {
-  const { data, error } = await supabase
-    .from('articles')
-    .update({
-      title: version.title,
-      content: version.content,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', version.article_id)
-    .select('*')
-    .single()
-
-  if (error) throw error
-  await createVersion(data)
-  await writeAudit('article_rolled_back', 'article', version.article_id, { version_id: version.id })
-  return data as Article
+  return data as DraftSnapshot[]
 }
 
 export async function getArticleStats(): Promise<Array<Pick<Article, 'id' | 'created_at' | 'updated_at' | 'status'>>> {
@@ -120,14 +103,60 @@ export async function getArticleStats(): Promise<Array<Pick<Article, 'id' | 'cre
   return data as Array<Pick<Article, 'id' | 'created_at' | 'updated_at' | 'status'>>
 }
 
-async function createVersion(article: Article) {
-  const { error } = await supabase.from('article_versions').insert({
-    article_id: article.id,
-    user_id: article.user_id,
-    title: article.title,
-    content: article.content,
-  })
+export async function createDraftSnapshot(article: Article): Promise<DraftSnapshot> {
+  const { data, error } = await supabase
+    .from('draft_snapshots')
+    .insert({
+      article_id: article.id,
+      user_id: article.user_id,
+      title: article.title,
+      content: article.content,
+      word_count: article.word_count,
+      image_count: article.image_count,
+    })
+    .select('*')
+    .single()
   if (error) throw error
+  await writeAudit('draft_snapshotted', 'article', article.id)
+  return data as DraftSnapshot
+}
+
+export async function uploadArticleImage(article: Article, file: File): Promise<ArticleImage> {
+  const extension = file.name.split('.').pop()?.toLowerCase() || 'bin'
+  const path = `${article.user_id}/${article.id}/${crypto.randomUUID()}.${extension}`
+  const { error: uploadError } = await supabase.storage.from('article-images').upload(path, file, {
+    cacheControl: '31536000',
+    upsert: false,
+  })
+  if (uploadError) throw uploadError
+
+  const { data: publicData } = supabase.storage.from('article-images').getPublicUrl(path)
+  const { data, error } = await supabase
+    .from('article_images')
+    .insert({
+      article_id: article.id,
+      user_id: article.user_id,
+      storage_path: path,
+      public_url: publicData.publicUrl,
+      alt_text: file.name.replace(/\.[^.]+$/, ''),
+    })
+    .select('*')
+    .single()
+  if (error) throw error
+  await writeAudit('image_uploaded', 'article', article.id, { storage_path: path })
+  return data as ArticleImage
+}
+
+export function getContentStats(content: string) {
+  const imageCount = (content.match(/!\[[^\]]*]\([^)]+\)/g) ?? []).length
+  const withoutMarkdown = content
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/!\[[^\]]*]\([^)]+\)/g, ' ')
+    .replace(/\[[^\]]+]\([^)]+\)/g, ' ')
+    .replace(/[#>*_`~|=-]/g, ' ')
+  const cjkCount = (withoutMarkdown.match(/[\u4e00-\u9fff]/g) ?? []).length
+  const wordCount = (withoutMarkdown.match(/[A-Za-z0-9]+(?:[-'][A-Za-z0-9]+)*/g) ?? []).length + cjkCount
+  return { wordCount, imageCount }
 }
 
 export async function writeAudit(
@@ -136,7 +165,8 @@ export async function writeAudit(
     | 'article_updated'
     | 'article_archived'
     | 'article_restored'
-    | 'article_rolled_back'
+    | 'draft_snapshotted'
+    | 'image_uploaded'
     | 'theme_updated'
     | 'signed_in',
   entityType: string,
