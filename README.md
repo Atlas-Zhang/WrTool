@@ -22,6 +22,7 @@ Private writing app built with Vue 3, TypeScript, TipTap, and Supabase.
 ```bash
 VITE_SUPABASE_URL=https://your-project.supabase.co
 VITE_SUPABASE_ANON_KEY=your-anon-key
+VITE_AUDIT_LOG_VIA_FUNCTION=false
 ```
 
 5. Install and run:
@@ -39,7 +40,7 @@ Deploy the audit function after logging in with the Supabase CLI:
 supabase functions deploy audit-log
 ```
 
-The function uses Supabase-managed `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` secrets. The frontend falls back to inserting into `audit_logs` under RLS if the function is not deployed yet.
+The function uses Supabase-managed `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` secrets. The frontend writes directly to `audit_logs` under RLS by default. Set `VITE_AUDIT_LOG_VIA_FUNCTION=true` only after the function is deployed and responding correctly.
 
 ## GitHub Pages
 

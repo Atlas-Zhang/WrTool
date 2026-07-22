@@ -146,15 +146,17 @@ export async function writeAudit(
   const { data: authData, error: authError } = await supabase.auth.getUser()
   if (authError || !authData.user) return
 
-  const { error: functionError } = await supabase.functions.invoke('audit-log', {
-    body: {
-      action,
-      entity_type: entityType,
-      entity_id: entityId,
-      metadata,
-    },
-  })
-  if (!functionError) return
+  if (import.meta.env.VITE_AUDIT_LOG_VIA_FUNCTION === 'true') {
+    const { error: functionError } = await supabase.functions.invoke('audit-log', {
+      body: {
+        action,
+        entity_type: entityType,
+        entity_id: entityId,
+        metadata,
+      },
+    })
+    if (!functionError) return
+  }
 
   const { error } = await supabase.from('audit_logs').insert({
     user_id: authData.user.id,
