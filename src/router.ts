@@ -36,6 +36,10 @@ export const router = createRouter({
       name: 'theme',
       component: () => import('./views/ThemeView.vue'),
     },
+    {
+      path: '/:pathMatch(.*)*',
+      redirect: '/',
+    },
   ],
 })
 
