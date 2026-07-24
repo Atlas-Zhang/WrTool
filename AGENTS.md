@@ -9,6 +9,7 @@ Build a private writing website deployed as a static Vue app on GitHub Pages, wi
 - Frontend: Vite, Vue 3, TypeScript.
 - Styling: CSS variables and component-scoped styles.
 - Editor: Typora-like Toast UI editor with WYSIWYG as the default mode and Markdown source mode available.
+- HTML rendering is limited to a safe tag and attribute subset; never allow scripts or event handler attributes.
 - Auth: Supabase OAuth only, with GitHub and Google providers enabled.
 - Persistence: Supabase Postgres with RLS. Users can only read and write their own records.
 - Server-side logic: Supabase Edge Functions where protected logic or secrets are required.

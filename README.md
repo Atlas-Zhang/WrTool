@@ -9,6 +9,7 @@ Private writing app built with Vue 3, TypeScript, Toast UI Editor, Markdown, and
 - Typora-like single-pane writing with WYSIWYG as the default mode.
 - Markdown source mode for editing raw Markdown when needed.
 - Outline, focus mode, typewriter mode, table/task/code/image toolbar support.
+- Safe HTML subset rendering for common inline tags and layout tags.
 - Debounced autosave targeting roughly one second of possible data loss.
 - Image uploads through Supabase Storage.
 - Live word and image counts in the editor.

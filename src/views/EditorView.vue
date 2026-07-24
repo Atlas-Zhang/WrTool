@@ -42,6 +42,47 @@ let editor: Editor | null = null
 let saveTimer: number | undefined
 let snapshotTimer: number | undefined
 let syncingFromEditor = false
+const allowedHtmlTags = new Set([
+  'a',
+  'abbr',
+  'b',
+  'blockquote',
+  'br',
+  'code',
+  'del',
+  'div',
+  'em',
+  'font',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'hr',
+  'i',
+  'img',
+  'kbd',
+  'li',
+  'mark',
+  'ol',
+  'p',
+  'pre',
+  's',
+  'span',
+  'strong',
+  'sub',
+  'sup',
+  'table',
+  'tbody',
+  'td',
+  'th',
+  'thead',
+  'tr',
+  'u',
+  'ul',
+])
+const allowedHtmlAttrs = new Set(['alt', 'class', 'colspan', 'color', 'face', 'href', 'rowspan', 'src', 'style', 'target', 'title'])
 
 const stats = computed(() => getContentStats(content.value))
 const canSave = computed(() => Boolean(article.value && !saving.value))
@@ -80,6 +121,7 @@ function mountEditor() {
     theme: editorTheme.value,
     usageStatistics: false,
     hideModeSwitch: true,
+    customHTMLSanitizer: sanitizeAllowedHtml,
     toolbarItems: [
       ['heading', 'bold', 'italic', 'strike'],
       ['hr', 'quote'],
@@ -173,9 +215,41 @@ async function uploadImage(event: Event) {
   if (!file || !article.value || !editor) return
   uploading.value = true
   const image = await uploadArticleImage(article.value, file)
-  editor.insertText(`![${image.alt_text}](${image.public_url})`)
+  editor.exec('addImage', { imageUrl: image.public_url, altText: image.alt_text })
+  content.value = editor.getMarkdown()
   uploading.value = false
   input.value = ''
+}
+
+function sanitizeAllowedHtml(html: string) {
+  const documentFragment = new DOMParser().parseFromString(`<template>${html}</template>`, 'text/html')
+  const template = documentFragment.querySelector('template')
+  if (!template) return ''
+
+  for (const element of Array.from(template.content.querySelectorAll('*'))) {
+    const tagName = element.tagName.toLowerCase()
+    if (!allowedHtmlTags.has(tagName)) {
+      element.replaceWith(documentFragment.createTextNode(element.textContent ?? ''))
+      continue
+    }
+
+    for (const attribute of Array.from(element.attributes)) {
+      const attrName = attribute.name.toLowerCase()
+      const attrValue = attribute.value.trim()
+      const isUri = attrName === 'href' || attrName === 'src'
+      const isSafeUri = !isUri || /^(https?:|data:image\/(?:png|jpe?g|gif|webp);base64,|\/)/i.test(attrValue)
+      const isSafeStyle =
+        attrName !== 'style' ||
+        (/^[a-z-]+\s*:\s*[^;<>"]+;?(\s*[a-z-]+\s*:\s*[^;<>"]+;?)*$/i.test(attrValue) &&
+          !/url\s*\(|expression\s*\(|behavior\s*:/i.test(attrValue))
+
+      if (!allowedHtmlAttrs.has(attrName) || attrName.startsWith('on') || !isSafeUri || !isSafeStyle) {
+        element.removeAttribute(attribute.name)
+      }
+    }
+  }
+
+  return template.innerHTML
 }
 
 watch([title, content], () => {
@@ -214,27 +288,27 @@ onBeforeUnmount(() => {
         </header>
 
         <div class="toolbar">
-          <button type="button" :class="{ active: mode === 'wysiwyg' }" title="Write mode" @click="switchMode('wysiwyg')">
+          <button type="button" :class="{ active: mode === 'wysiwyg' }" data-tip="Write mode" title="Write mode" @click="switchMode('wysiwyg')">
             <Type :size="18" />
           </button>
-          <button type="button" :class="{ active: mode === 'markdown' }" title="Markdown source" @click="switchMode('markdown')">
+          <button type="button" :class="{ active: mode === 'markdown' }" data-tip="Markdown source" title="Markdown source" @click="switchMode('markdown')">
             <Code2 :size="18" />
           </button>
-          <button type="button" :class="{ active: outlineOpen }" title="Outline" @click="outlineOpen = !outlineOpen">
+          <button type="button" :class="{ active: outlineOpen }" data-tip="Outline" title="Outline" @click="outlineOpen = !outlineOpen">
             <ListTree :size="18" />
           </button>
-          <button type="button" :class="{ active: focusMode }" title="Focus mode" @click="focusMode = !focusMode">
+          <button type="button" :class="{ active: focusMode }" data-tip="Focus mode" title="Focus mode" @click="focusMode = !focusMode">
             <Crosshair :size="18" />
           </button>
-          <button type="button" :class="{ active: typewriterMode }" title="Typewriter mode" @click="typewriterMode = !typewriterMode">
+          <button type="button" :class="{ active: typewriterMode }" data-tip="Typewriter mode" title="Typewriter mode" @click="typewriterMode = !typewriterMode">
             <span class="typewriter-icon">T</span>
           </button>
-          <label class="icon-button" title="Upload image">
+          <label class="icon-button" data-tip="Upload image" title="Upload image">
             <ImagePlus :size="18" />
             <input type="file" accept="image/*" :disabled="uploading || !article" @change="uploadImage" />
           </label>
-          <button type="button" title="Save now" :disabled="!canSave" @click="persist"><Save :size="18" /></button>
-          <button type="button" title="Archive" :disabled="!article" @click="archiveCurrent"><Archive :size="18" /></button>
+          <button type="button" data-tip="Save now" title="Save now" :disabled="!canSave" @click="persist"><Save :size="18" /></button>
+          <button type="button" data-tip="Archive" title="Archive" :disabled="!article" @click="archiveCurrent"><Archive :size="18" /></button>
         </div>
 
         <div ref="editorRoot" class="typora-editor"></div>
@@ -249,6 +323,7 @@ onBeforeUnmount(() => {
   grid-template-columns: 220px minmax(0, 1fr);
   gap: 28px;
   align-items: start;
+  min-height: calc(100vh - 68px);
 }
 
 .editor-shell.outline-closed {
@@ -314,7 +389,7 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 10px;
   max-width: var(--reading-width);
-  margin: 0 auto 14px;
+  margin: 0 auto 12px;
 }
 
 .title {
@@ -343,15 +418,44 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 8px;
   max-width: var(--reading-width);
-  margin: 0 auto 16px;
+  margin: 0 auto 14px;
 }
 
 .toolbar button,
 .icon-button {
+  position: relative;
   display: grid;
   width: 40px;
   height: 40px;
   place-items: center;
+}
+
+.toolbar button::after,
+.icon-button::after {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  z-index: 20;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--text);
+  color: var(--surface);
+  content: attr(data-tip);
+  font-size: 12px;
+  opacity: 0;
+  padding: 5px 8px;
+  pointer-events: none;
+  transform: translate(-50%, 3px);
+  transition:
+    opacity 0.14s ease,
+    transform 0.14s ease;
+  white-space: nowrap;
+}
+
+.toolbar button:hover::after,
+.icon-button:hover::after {
+  opacity: 1;
+  transform: translate(-50%, 0);
 }
 
 .toolbar .active {
@@ -400,6 +504,16 @@ onBeforeUnmount(() => {
   border-bottom-color: var(--border);
 }
 
+.typora-editor :deep(.toastui-editor-toolbar-group) {
+  display: flex;
+  align-items: center;
+}
+
+.typora-editor :deep(.toastui-editor-toolbar-icons) {
+  width: 32px;
+  height: 32px;
+}
+
 .typora-editor :deep(.toastui-editor-toolbar-icons) {
   border-radius: 6px;
 }
@@ -411,6 +525,13 @@ onBeforeUnmount(() => {
   font-family: var(--reading-font);
   font-size: var(--reading-size);
   line-height: 1.7;
+}
+
+.typora-editor :deep(.toastui-editor-contents font),
+.typora-editor :deep(.toastui-editor-contents span),
+.typora-editor :deep(.toastui-editor-contents p),
+.typora-editor :deep(.toastui-editor-contents div) {
+  max-width: 100%;
 }
 
 .typora-editor :deep(.toastui-editor-contents) {
@@ -461,28 +582,69 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 760px) {
+  .editor-shell {
+    min-height: calc(100vh - 154px);
+  }
+
   .editor-header,
   .toolbar {
     max-width: none;
   }
 
+  .editor-header {
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .title {
+    font-size: clamp(32px, 9vw, 44px);
+    line-height: 1.08;
+  }
+
+  .meta {
+    gap: 8px 12px;
+    font-size: 12px;
+  }
+
   .toolbar {
+    overflow-x: auto;
+    flex-wrap: nowrap;
     gap: 6px;
+    margin-bottom: 12px;
+    padding-bottom: 4px;
   }
 
   .toolbar button,
   .icon-button {
+    flex: 0 0 auto;
     width: 38px;
     height: 38px;
   }
 
+  .toolbar button::after,
+  .icon-button::after {
+    display: none;
+  }
+
+  .typora-editor {
+    border-radius: 7px;
+    box-shadow: none;
+  }
+
   .typora-editor :deep(.toastui-editor-contents) {
-    padding: 18px;
+    padding: 22px 18px;
   }
 
   .typora-editor :deep(.toastui-editor-defaultUI-toolbar) {
     overflow-x: auto;
     justify-content: flex-start;
+    min-height: 42px;
+    padding: 4px 8px;
+  }
+
+  .typora-editor :deep(.toastui-editor-toolbar-icons) {
+    width: 30px;
+    height: 30px;
   }
 }
 </style>
