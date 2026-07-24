@@ -12,6 +12,7 @@ Private writing app built with Vue 3, TypeScript, Markdown, and Supabase.
 - Safe HTML subset rendering for common inline tags and layout tags.
 - Custom Markdown CSS in Theme settings, scoped to rendered Markdown content.
 - Markdown style templates can be saved, applied, and paired with uploaded custom fonts.
+- Markdown CSS editor includes line numbers, basic syntax highlighting, and one-click formatting.
 - Debounced autosave targeting roughly one second of possible data loss.
 - Image uploads through Supabase Storage.
 - Live word and image counts in the editor.

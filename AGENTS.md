@@ -11,6 +11,7 @@ Build a private writing website deployed as a static Vue app on GitHub Pages, wi
 - Editor: lightweight live Markdown editor; the active line shows source text while inactive lines render Markdown/allowed HTML. Full source mode remains available.
 - Theme settings include user-provided Markdown CSS scoped to rendered Markdown content.
 - Theme settings support saved Markdown style templates and uploaded fonts through Supabase Storage.
+- Markdown CSS editing should remain lightweight, with line numbers, formatting, and basic highlighting rather than a large editor dependency.
 - HTML rendering is limited to a safe tag and attribute subset; never allow scripts or event handler attributes.
 - Auth: Supabase OAuth only, with GitHub and Google providers enabled.
 - Persistence: Supabase Postgres with RLS. Users can only read and write their own records.
