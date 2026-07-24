@@ -43,6 +43,7 @@ const typewriterMode = ref(false)
 const sourceRef = ref<HTMLTextAreaElement | null>(null)
 const lineRefs = new Map<number, HTMLTextAreaElement>()
 const activeLine = ref(0)
+let desiredColumn = 0
 let saveTimer: number | undefined
 let snapshotTimer: number | undefined
 
@@ -136,24 +137,31 @@ function renderedLineHtml(line: string) {
 }
 
 function setLineRef(index: number, element: HTMLTextAreaElement | null) {
-  if (element) lineRefs.set(index, element)
-  else lineRefs.delete(index)
+  if (element) {
+    lineRefs.set(index, element)
+    resizeLine(element)
+  } else {
+    lineRefs.delete(index)
+  }
 }
 
-async function activateLine(index: number) {
+async function activateLine(index: number, column?: number) {
   sourceMode.value = false
-  activeLine.value = index
+  activeLine.value = Math.min(Math.max(index, 0), Math.max(lines.value.length - 1, 0))
   await nextTick()
-  const line = lineRefs.get(index)
+  const line = lineRefs.get(activeLine.value)
   line?.focus()
+  resizeLine(line)
   const end = line?.value.length ?? 0
-  line?.setSelectionRange(end, end)
+  const cursor = Math.min(column ?? end, end)
+  line?.setSelectionRange(cursor, cursor)
 }
 
 function updateLine(index: number, value: string) {
   const next = [...lines.value]
   next[index] = value
   content.value = next.join('\n')
+  void nextTick(() => resizeLine(lineRefs.get(index)))
 }
 
 async function insertLine(index: number, value: string) {
@@ -165,9 +173,24 @@ async function insertLine(index: number, value: string) {
 }
 
 async function handleLineKeydown(event: KeyboardEvent, index: number) {
+  const textarea = event.currentTarget as HTMLTextAreaElement
+
+  if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    desiredColumn = textarea.selectionStart
+    await activateLine(index - 1, desiredColumn)
+    return
+  }
+
+  if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    desiredColumn = textarea.selectionStart
+    await activateLine(index + 1, desiredColumn)
+    return
+  }
+
   if (event.key === 'Enter') {
     event.preventDefault()
-    const textarea = event.currentTarget as HTMLTextAreaElement
     const start = textarea.selectionStart
     const value = lines.value[index] ?? ''
     updateLine(index, value.slice(0, start))
@@ -176,6 +199,7 @@ async function handleLineKeydown(event: KeyboardEvent, index: number) {
     next.splice(index + 1, 0, nextLine)
     content.value = next.join('\n')
     await activateLine(index + 1)
+    return
   }
 
   if (event.key === 'Backspace' && (lines.value[index] ?? '') === '' && index > 0) {
@@ -185,6 +209,12 @@ async function handleLineKeydown(event: KeyboardEvent, index: number) {
     content.value = next.join('\n')
     await activateLine(index - 1)
   }
+}
+
+function resizeLine(textarea?: HTMLTextAreaElement | null) {
+  if (!textarea) return
+  textarea.style.height = 'auto'
+  textarea.style.height = `${textarea.scrollHeight}px`
 }
 
 async function enableSourceMode() {
@@ -252,7 +282,7 @@ onBeforeUnmount(() => {
           <button type="button" data-tip="Archive" title="Archive" :disabled="!article" @click="archiveCurrent"><Archive :size="18" /></button>
         </div>
 
-        <div class="editor-card">
+        <div class="editor-card markdown-scope">
           <textarea
             v-if="sourceMode"
             ref="sourceRef"
@@ -497,7 +527,7 @@ onBeforeUnmount(() => {
   min-height: 1.75em;
   overflow: hidden;
   border: 0;
-  background: color-mix(in srgb, var(--accent) 4%, transparent);
+  background: transparent;
   color: var(--text);
   font: inherit;
   line-height: inherit;

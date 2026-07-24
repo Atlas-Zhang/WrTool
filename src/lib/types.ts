@@ -52,6 +52,7 @@ export interface ThemeSettings {
   font_family: string
   font_size: number
   reading_width: number
+  markdown_css: string
   updated_at: string
 }
 

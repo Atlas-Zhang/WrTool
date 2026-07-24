@@ -8,6 +8,7 @@ export const defaultTheme = {
   font_family: 'Georgia, "Times New Roman", serif',
   font_size: 18,
   reading_width: 760,
+  markdown_css: '',
 }
 
 export async function getTheme(userId: string): Promise<ThemeSettings | null> {
@@ -31,7 +32,9 @@ export async function saveTheme(
   return data as ThemeSettings
 }
 
-export function applyTheme(theme: Pick<ThemeSettings, 'mode' | 'accent' | 'font_family' | 'font_size' | 'reading_width'>) {
+export function applyTheme(
+  theme: Pick<ThemeSettings, 'mode' | 'accent' | 'font_family' | 'font_size' | 'reading_width' | 'markdown_css'>,
+) {
   const root = document.documentElement
   const dark = theme.mode === 'dark'
   const reader = theme.mode === 'reader'
@@ -47,4 +50,40 @@ export function applyTheme(theme: Pick<ThemeSettings, 'mode' | 'accent' | 'font_
   root.style.setProperty('--reading-font', theme.font_family)
   root.style.setProperty('--reading-size', `${theme.font_size}px`)
   root.style.setProperty('--reading-width', `${theme.reading_width}px`)
+  applyMarkdownCss(theme.markdown_css)
+}
+
+function applyMarkdownCss(css: string) {
+  const styleId = 'wrtool-markdown-css'
+  let style = document.getElementById(styleId) as HTMLStyleElement | null
+  if (!style) {
+    style = document.createElement('style')
+    style.id = styleId
+    document.head.appendChild(style)
+  }
+  style.textContent = scopeMarkdownCss(css)
+}
+
+function scopeMarkdownCss(css: string) {
+  const safeCss = css
+    .replace(/@import[^;]+;/gi, '')
+    .replace(/url\s*\(\s*(['"]?)javascript:[^)]+\)/gi, '')
+    .replace(/expression\s*\([^)]*\)/gi, '')
+    .replace(/behavior\s*:[^;]+;?/gi, '')
+
+  return safeCss
+    .split('}')
+    .map((block) => {
+      const [selectorPart, body] = block.split('{')
+      if (!selectorPart || !body) return ''
+      const selector = selectorPart.trim()
+      if (!selector || selector.startsWith('@')) return ''
+      const scopedSelector = selector
+        .split(',')
+        .map((part) => `.markdown-scope ${part.trim()}`)
+        .join(', ')
+      return `${scopedSelector} { ${body.trim()} }`
+    })
+    .filter(Boolean)
+    .join('\n')
 }

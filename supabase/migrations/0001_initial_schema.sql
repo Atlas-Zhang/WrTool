@@ -41,6 +41,7 @@ create table if not exists public.themes (
   font_family text not null default 'Georgia, "Times New Roman", serif',
   font_size integer not null default 18 check (font_size between 12 and 32),
   reading_width integer not null default 760 check (reading_width between 480 and 1200),
+  markdown_css text not null default '',
   updated_at timestamptz not null default now()
 );
 

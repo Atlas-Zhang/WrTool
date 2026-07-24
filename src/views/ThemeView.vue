@@ -69,11 +69,20 @@ watch(
         Reading width
         <input v-model.number="theme.reading_width" type="range" min="560" max="980" step="20" />
       </label>
+      <label class="wide">
+        Markdown CSS
+        <textarea
+          v-model="theme.markdown_css"
+          spellcheck="false"
+          placeholder="h1 { font-size: 2rem; }\np { line-height: 1.9; }\nimg { display: block; margin: 1rem auto; max-width: 80%; }"
+        ></textarea>
+      </label>
     </section>
 
-    <article class="preview">
+    <article class="preview markdown-scope">
       <h2>Preview</h2>
       <p>The editor uses these values for writing and reading. Settings are stored per account.</p>
+      <img alt="Preview" src="https://placehold.co/640x260/eee9de/287a6a?text=Markdown+image" />
     </article>
   </AppShell>
 </template>
@@ -121,9 +130,28 @@ label {
   color: var(--muted);
 }
 
+label.wide {
+  grid-column: 1 / -1;
+}
+
 select,
-input[type='range'] {
+input[type='range'],
+textarea {
   width: 100%;
+}
+
+textarea {
+  min-height: 180px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.6;
+  outline: none;
+  padding: 12px;
+  resize: vertical;
 }
 
 input[type='color'] {
@@ -149,6 +177,11 @@ input[type='color'] {
 
 .preview h2 {
   margin-bottom: 8px;
+}
+
+.preview img {
+  max-width: 100%;
+  height: auto;
 }
 
 @media (max-width: 760px) {
