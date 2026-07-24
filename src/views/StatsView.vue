@@ -586,22 +586,24 @@ th {
   }
 
   .heatmap {
-    grid-template-columns: 24px minmax(0, 1fr);
-    gap: 5px;
-    overflow-x: hidden;
+    grid-template-columns: 24px max-content;
+    gap: 6px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    padding-bottom: 10px;
   }
 
   .months,
   .weeks {
-    min-width: 0;
-    grid-template-columns: repeat(var(--week-count), minmax(3px, 1fr));
-    gap: 1px;
+    min-width: 686px;
+    grid-template-columns: repeat(var(--week-count), 10px);
+    gap: 3px;
   }
 
   .weekday-labels,
   .week {
-    grid-template-rows: repeat(7, minmax(5px, 1fr));
-    gap: 1px;
+    grid-template-rows: repeat(7, 10px);
+    gap: 3px;
   }
 
   .weekday-labels {
@@ -615,9 +617,8 @@ th {
   }
 
   .day {
-    width: auto;
-    height: auto;
-    min-height: 5px;
+    width: 10px;
+    height: 10px;
     border-radius: 2px;
   }
 
