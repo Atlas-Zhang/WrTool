@@ -101,3 +101,5 @@ Add these repository secrets before enabling the workflow:
 - `VITE_SUPABASE_ANON_KEY`
 
 The workflow in `.github/workflows/deploy.yml` builds the static app and deploys `dist` to GitHub Pages. Routing uses hash history so direct refreshes work on GitHub Pages.
+
+In repository settings, set **Pages > Build and deployment > Source** to **GitHub Actions**. If it is left as "Deploy from a branch", GitHub Pages will serve the repository root `index.html`, which points to `/src/main.ts` and will fail with a 404 in production.

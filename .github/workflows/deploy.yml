@@ -26,8 +26,15 @@ jobs:
       - run: npm ci
       - run: npm run build
         env:
+          VITE_BASE_PATH: /${{ github.event.repository.name }}/
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+      - name: Verify Pages artifact
+        run: |
+          test -f dist/index.html
+          grep -q 'src="/WrTool/assets/' dist/index.html
+          ! grep -q '/src/main.ts' dist/index.html
+      - run: touch dist/.nojekyll
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
