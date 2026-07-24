@@ -105,3 +105,14 @@ Repository secrets work for every workflow job. If you prefer environment secret
 The workflow in `.github/workflows/deploy.yml` builds the static app and deploys `dist` to GitHub Pages. Routing uses hash history so direct refreshes work on GitHub Pages.
 
 In repository settings, set **Pages > Build and deployment > Source** to **GitHub Actions**. If it is left as "Deploy from a branch", GitHub Pages will serve the repository root `index.html`, which points to `/src/main.ts` and will fail with a 404 in production.
+
+## Supabase OAuth Redirects
+
+In Supabase Dashboard, open **Authentication > URL Configuration** and set:
+
+- **Site URL**: `https://atlas-zhang.github.io/WrTool/`
+- **Redirect URLs**:
+  - `https://atlas-zhang.github.io/WrTool/`
+  - `http://localhost:5173/`
+
+If Supabase redirects to `http://localhost:3000/?code=...`, the production URL is not being accepted and Supabase is falling back to the configured Site URL. The GitHub OAuth App callback URL should remain the Supabase callback URL, for example `https://<project-ref>.supabase.co/auth/v1/callback`.
