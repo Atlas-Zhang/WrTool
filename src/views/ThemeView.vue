@@ -84,7 +84,8 @@ watch(
   align-items: end;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 22px;
+  max-width: 980px;
+  margin: 0 auto 26px;
 }
 
 h1,
@@ -94,7 +95,8 @@ p {
 }
 
 h1 {
-  font-size: 30px;
+  font-size: clamp(34px, 6vw, 54px);
+  line-height: 1;
 }
 
 p {
@@ -103,17 +105,19 @@ p {
 
 .settings {
   display: grid;
-  max-width: 680px;
-  gap: 14px;
+  max-width: 980px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 0 auto;
 }
 
 label {
   display: grid;
-  gap: 8px;
+  gap: 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
-  padding: 14px;
+  padding: 18px;
   color: var(--muted);
 }
 
@@ -132,7 +136,7 @@ input[type='color'] {
 
 .preview {
   max-width: var(--reading-width);
-  margin-top: 24px;
+  margin: 24px auto 0;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
@@ -145,5 +149,11 @@ input[type='color'] {
 
 .preview h2 {
   margin-bottom: 8px;
+}
+
+@media (max-width: 760px) {
+  .settings {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

@@ -2,7 +2,7 @@
 import Editor from '@toast-ui/editor'
 import '@toast-ui/editor/dist/toastui-editor.css'
 import '@toast-ui/editor/dist/theme/toastui-editor-dark.css'
-import { Archive, Code2, ImagePlus, Save, Type } from 'lucide-vue-next'
+import { Archive, Code2, Crosshair, ImagePlus, ListTree, Save, Type } from 'lucide-vue-next'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -19,6 +19,12 @@ import type { Article } from '@/lib/types'
 
 type EditorMode = 'wysiwyg' | 'markdown'
 
+interface OutlineItem {
+  id: string
+  level: number
+  text: string
+}
+
 const route = useRoute()
 const router = useRouter()
 const article = ref<Article | null>(null)
@@ -28,6 +34,9 @@ const status = ref('Loading...')
 const saving = ref(false)
 const uploading = ref(false)
 const mode = ref<EditorMode>('wysiwyg')
+const outlineOpen = ref(true)
+const focusMode = ref(false)
+const typewriterMode = ref(false)
 const editorRoot = ref<HTMLElement | null>(null)
 let editor: Editor | null = null
 let saveTimer: number | undefined
@@ -37,6 +46,17 @@ let syncingFromEditor = false
 const stats = computed(() => getContentStats(content.value))
 const canSave = computed(() => Boolean(article.value && !saving.value))
 const editorTheme = computed(() => (document.documentElement.style.getPropertyValue('--bg').trim() === '#171817' ? 'dark' : 'default'))
+const outline = computed<OutlineItem[]>(() => {
+  const rows = content.value.match(/^#{1,6}\s+.+$/gm) ?? []
+  return rows.map((row, index) => {
+    const marker = row.match(/^#+/)?.[0] ?? '#'
+    return {
+      id: `heading-${index}`,
+      level: marker.length,
+      text: row.replace(/^#{1,6}\s+/, '').replace(/[*_`~]/g, ''),
+    }
+  })
+})
 
 async function load() {
   const loaded = await getArticle(String(route.params.id))
@@ -138,6 +158,15 @@ function switchMode(nextMode: EditorMode) {
   editor.focus()
 }
 
+function scrollToHeading(item: OutlineItem) {
+  if (!editor) return
+  const text = item.text.trim()
+  const root = editorRoot.value
+  const candidates = root?.querySelectorAll('.toastui-editor-contents h1, .toastui-editor-contents h2, .toastui-editor-contents h3, .toastui-editor-contents h4, .toastui-editor-contents h5, .toastui-editor-contents h6')
+  const target = Array.from(candidates ?? []).find((node) => node.textContent?.trim() === text)
+  target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+}
+
 async function uploadImage(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
@@ -164,46 +193,128 @@ onBeforeUnmount(() => {
 
 <template>
   <AppShell>
-    <section class="writer">
-      <header class="editor-header">
-        <input v-model="title" aria-label="Article title" class="title" />
-        <div class="meta">
-          <span>{{ stats.wordCount }} words</span>
-          <span>{{ stats.imageCount }} images</span>
-          <span>{{ mode === 'wysiwyg' ? 'Write' : 'Markdown' }}</span>
-          <span>{{ uploading ? 'Uploading image...' : status }}</span>
+    <section class="editor-shell" :class="{ focused: focusMode, typewriter: typewriterMode, 'outline-closed': !outlineOpen }">
+      <aside class="outline" aria-label="Document outline">
+        <div class="outline-title">Outline</div>
+        <button v-for="item in outline" :key="item.id" type="button" :style="{ paddingLeft: `${8 + (item.level - 1) * 12}px` }" @click="scrollToHeading(item)">
+          {{ item.text }}
+        </button>
+        <p v-if="outline.length === 0">Headings will appear here.</p>
+      </aside>
+
+      <main class="writer">
+        <header class="editor-header">
+          <input v-model="title" aria-label="Article title" class="title" />
+          <div class="meta">
+            <span>{{ stats.wordCount }} words</span>
+            <span>{{ stats.imageCount }} images</span>
+            <span>{{ mode === 'wysiwyg' ? 'Write' : 'Markdown' }}</span>
+            <span>{{ uploading ? 'Uploading image...' : status }}</span>
+          </div>
+        </header>
+
+        <div class="toolbar">
+          <button type="button" :class="{ active: mode === 'wysiwyg' }" title="Write mode" @click="switchMode('wysiwyg')">
+            <Type :size="18" />
+          </button>
+          <button type="button" :class="{ active: mode === 'markdown' }" title="Markdown source" @click="switchMode('markdown')">
+            <Code2 :size="18" />
+          </button>
+          <button type="button" :class="{ active: outlineOpen }" title="Outline" @click="outlineOpen = !outlineOpen">
+            <ListTree :size="18" />
+          </button>
+          <button type="button" :class="{ active: focusMode }" title="Focus mode" @click="focusMode = !focusMode">
+            <Crosshair :size="18" />
+          </button>
+          <button type="button" :class="{ active: typewriterMode }" title="Typewriter mode" @click="typewriterMode = !typewriterMode">
+            <span class="typewriter-icon">T</span>
+          </button>
+          <label class="icon-button" title="Upload image">
+            <ImagePlus :size="18" />
+            <input type="file" accept="image/*" :disabled="uploading || !article" @change="uploadImage" />
+          </label>
+          <button type="button" title="Save now" :disabled="!canSave" @click="persist"><Save :size="18" /></button>
+          <button type="button" title="Archive" :disabled="!article" @click="archiveCurrent"><Archive :size="18" /></button>
         </div>
-      </header>
 
-      <div class="toolbar">
-        <button type="button" :class="{ active: mode === 'wysiwyg' }" title="Write mode" @click="switchMode('wysiwyg')">
-          <Type :size="18" />
-        </button>
-        <button type="button" :class="{ active: mode === 'markdown' }" title="Markdown source" @click="switchMode('markdown')">
-          <Code2 :size="18" />
-        </button>
-        <label class="icon-button" title="Upload image">
-          <ImagePlus :size="18" />
-          <input type="file" accept="image/*" :disabled="uploading || !article" @change="uploadImage" />
-        </label>
-        <button type="button" title="Save now" :disabled="!canSave" @click="persist"><Save :size="18" /></button>
-        <button type="button" title="Archive" :disabled="!article" @click="archiveCurrent"><Archive :size="18" /></button>
-      </div>
-
-      <div ref="editorRoot" class="typora-editor"></div>
+        <div ref="editorRoot" class="typora-editor"></div>
+      </main>
     </section>
   </AppShell>
 </template>
 
 <style scoped>
+.editor-shell {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+
+.editor-shell.outline-closed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .writer {
   min-width: 0;
+}
+
+.outline {
+  position: sticky;
+  top: 24px;
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  border-right: 1px solid var(--border);
+  color: var(--muted);
+  padding: 6px 16px 10px 0;
+}
+
+.outline-closed .outline,
+.focused .outline {
+  display: none;
+}
+
+.outline-title {
+  margin: 0 0 12px 8px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 750;
+  text-transform: uppercase;
+}
+
+.outline button {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  line-height: 1.35;
+  padding: 7px 8px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.outline button:hover {
+  background: var(--surface-alt);
+  color: var(--text);
+}
+
+.outline p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 8px;
 }
 
 .editor-header {
   display: grid;
   gap: 10px;
-  margin-bottom: 14px;
+  max-width: var(--reading-width);
+  margin: 0 auto 14px;
 }
 
 .title {
@@ -212,8 +323,9 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--border);
   background: transparent;
   color: var(--text);
-  font-size: 34px;
+  font-size: clamp(36px, 6vw, 64px);
   font-weight: 750;
+  line-height: 1.05;
   outline: none;
   padding: 8px 0;
 }
@@ -230,7 +342,8 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 16px;
+  max-width: var(--reading-width);
+  margin: 0 auto 16px;
 }
 
 .toolbar button,
@@ -244,6 +357,11 @@ onBeforeUnmount(() => {
 .toolbar .active {
   border-color: var(--accent);
   color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+}
+
+.typewriter-icon {
+  font-weight: 760;
 }
 
 .icon-button {
@@ -262,6 +380,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
+  box-shadow: var(--shadow);
 }
 
 .typora-editor :deep(.toastui-editor-defaultUI) {
@@ -272,7 +391,17 @@ onBeforeUnmount(() => {
 
 .typora-editor :deep(.toastui-editor-toolbar) {
   border-bottom-color: var(--border);
-  background: var(--surface);
+  background: var(--surface-soft);
+}
+
+.typora-editor :deep(.toastui-editor-defaultUI-toolbar) {
+  justify-content: center;
+  min-height: 48px;
+  border-bottom-color: var(--border);
+}
+
+.typora-editor :deep(.toastui-editor-toolbar-icons) {
+  border-radius: 6px;
 }
 
 .typora-editor :deep(.toastui-editor-contents),
@@ -287,7 +416,14 @@ onBeforeUnmount(() => {
 .typora-editor :deep(.toastui-editor-contents) {
   max-width: var(--reading-width);
   margin: 0 auto;
-  padding: 28px 36px;
+  padding: 42px clamp(24px, 6vw, 64px);
+}
+
+.typora-editor :deep(.toastui-editor-contents h1),
+.typora-editor :deep(.toastui-editor-contents h2),
+.typora-editor :deep(.toastui-editor-contents h3) {
+  letter-spacing: 0;
+  line-height: 1.22;
 }
 
 .typora-editor :deep(.toastui-editor-contents img) {
@@ -299,9 +435,54 @@ onBeforeUnmount(() => {
   background: var(--surface);
 }
 
+.focused {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.focused .writer {
+  max-width: calc(var(--reading-width) + 120px);
+  margin: 0 auto;
+  width: 100%;
+}
+
+.typewriter :deep(.toastui-editor-ww-container),
+.typewriter :deep(.toastui-editor-md-container) {
+  scroll-padding-top: 28vh;
+}
+
+@media (max-width: 1020px) {
+  .editor-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .outline {
+    display: none;
+  }
+}
+
 @media (max-width: 760px) {
+  .editor-header,
+  .toolbar {
+    max-width: none;
+  }
+
+  .toolbar {
+    gap: 6px;
+  }
+
+  .toolbar button,
+  .icon-button {
+    width: 38px;
+    height: 38px;
+  }
+
   .typora-editor :deep(.toastui-editor-contents) {
     padding: 18px;
+  }
+
+  .typora-editor :deep(.toastui-editor-defaultUI-toolbar) {
+    overflow-x: auto;
+    justify-content: flex-start;
   }
 }
 </style>

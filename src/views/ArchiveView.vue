@@ -47,7 +47,8 @@ onMounted(load)
 
 <style scoped>
 .toolbar {
-  margin-bottom: 22px;
+  max-width: 900px;
+  margin: 0 auto 26px;
 }
 
 h1,
@@ -57,7 +58,8 @@ p {
 }
 
 h1 {
-  font-size: 30px;
+  font-size: clamp(34px, 6vw, 54px);
+  line-height: 1;
 }
 
 p {
@@ -66,7 +68,9 @@ p {
 
 .list {
   display: grid;
-  gap: 10px;
+  max-width: 900px;
+  gap: 12px;
+  margin: 0 auto;
 }
 
 .row,
@@ -74,7 +78,7 @@ p {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
-  padding: 16px;
+  padding: 18px 20px;
 }
 
 .row {
@@ -86,7 +90,7 @@ p {
 
 .row h2 {
   margin-bottom: 6px;
-  font-size: 18px;
+  font-size: 20px;
 }
 
 .row button {
@@ -97,6 +101,8 @@ p {
 }
 
 .empty {
+  max-width: 900px;
+  margin: 0 auto;
   color: var(--muted);
 }
 </style>

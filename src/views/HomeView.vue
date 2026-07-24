@@ -60,7 +60,8 @@ onMounted(load)
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 22px;
+  max-width: 900px;
+  margin: 0 auto 26px;
 }
 
 h1,
@@ -70,7 +71,9 @@ p {
 }
 
 h1 {
-  font-size: 30px;
+  font-size: clamp(34px, 6vw, 58px);
+  letter-spacing: 0;
+  line-height: 1;
 }
 
 p {
@@ -81,12 +84,15 @@ button {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 14px;
+  min-height: 44px;
+  padding: 10px 16px;
 }
 
 .list {
   display: grid;
-  gap: 10px;
+  max-width: 900px;
+  gap: 12px;
+  margin: 0 auto;
 }
 
 .row,
@@ -94,7 +100,7 @@ button {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
-  padding: 16px;
+  padding: 18px 20px;
 }
 
 .row {
@@ -107,10 +113,22 @@ button {
 
 .row h2 {
   margin-bottom: 6px;
-  font-size: 18px;
+  font-size: 20px;
 }
 
 .empty {
+  max-width: 900px;
+  margin: 0 auto;
   color: var(--muted);
+}
+
+@media (max-width: 560px) {
+  .toolbar {
+    align-items: flex-end;
+  }
+
+  .toolbar button {
+    flex: none;
+  }
 }
 </style>

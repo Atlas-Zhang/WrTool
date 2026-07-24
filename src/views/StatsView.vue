@@ -80,7 +80,8 @@ onMounted(async () => {
 
 <style scoped>
 .header {
-  margin-bottom: 22px;
+  max-width: 980px;
+  margin: 0 auto 26px;
 }
 
 h1,
@@ -90,11 +91,13 @@ p {
 }
 
 h1 {
-  font-size: 30px;
+  font-size: clamp(34px, 6vw, 54px);
+  line-height: 1;
 }
 
 h2 {
-  margin-bottom: 12px;
+  margin-bottom: 18px;
+  font-size: 28px;
 }
 
 p {
@@ -103,15 +106,17 @@ p {
 
 .grid {
   display: grid;
+  max-width: 980px;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px;
+  margin: 0 auto;
 }
 
 .grid > div {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
-  padding: 16px;
+  padding: 24px;
 }
 
 table {
@@ -122,7 +127,7 @@ table {
 th,
 td {
   border-bottom: 1px solid var(--border);
-  padding: 10px 8px;
+  padding: 12px 8px;
   text-align: left;
 }
 
