@@ -340,10 +340,12 @@ small {
   grid-template-columns: minmax(0, 1fr) 124px;
   gap: 18px;
   margin-bottom: 18px;
+  min-width: 0;
 }
 
 .heatmap-panel {
   padding: 20px;
+  min-width: 0;
 }
 
 .heatmap-panel header {
@@ -379,6 +381,9 @@ small {
   display: grid;
   grid-template-columns: 42px minmax(0, 1fr);
   gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   overflow-x: auto;
   padding-bottom: 4px;
   scrollbar-width: thin;
@@ -532,18 +537,19 @@ th {
   .activity-layout,
   .grid {
     max-width: none;
+    width: 100%;
   }
 
   .header {
-    margin-bottom: 18px;
+    margin-bottom: 16px;
   }
 
   h1 {
-    font-size: 36px;
+    font-size: 32px;
   }
 
   h2 {
-    font-size: 22px;
+    font-size: 20px;
   }
 
   .summary {
@@ -560,7 +566,7 @@ th {
   }
 
   .heatmap-panel {
-    padding: 16px;
+    padding: 14px;
   }
 
   .heatmap-panel header {
@@ -580,25 +586,44 @@ th {
   }
 
   .heatmap {
-    grid-template-columns: 28px minmax(690px, 1fr);
-    gap: 6px;
+    grid-template-columns: 24px minmax(0, 1fr);
+    gap: 5px;
+    overflow-x: hidden;
   }
 
   .months,
   .weeks {
-    min-width: 690px;
-    grid-template-columns: repeat(var(--week-count), 11px);
-    gap: 2px;
+    min-width: 0;
+    grid-template-columns: repeat(var(--week-count), minmax(3px, 1fr));
+    gap: 1px;
   }
 
   .weekday-labels,
   .week {
-    grid-template-rows: repeat(7, 11px);
-    gap: 2px;
+    grid-template-rows: repeat(7, minmax(5px, 1fr));
+    gap: 1px;
   }
 
   .weekday-labels {
-    font-size: 11px;
+    align-items: center;
+    font-size: 10px;
+  }
+
+  .months {
+    overflow: hidden;
+    font-size: 10px;
+  }
+
+  .day {
+    width: auto;
+    height: auto;
+    min-height: 5px;
+    border-radius: 2px;
+  }
+
+  .legend i {
+    width: 8px;
+    height: 8px;
   }
 
   .grid {
@@ -607,7 +632,7 @@ th {
 
   .grid > div {
     overflow: visible;
-    padding: 16px;
+    padding: 14px;
   }
 
   table {
