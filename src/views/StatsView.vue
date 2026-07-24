@@ -24,16 +24,30 @@ interface DayCell extends StatRow {
 }
 
 const articles = ref<StatArticle[]>([])
+const selectedYear = ref(new Date().getFullYear())
 
-const totalWords = computed(() => articles.value.reduce((sum, article) => sum + (article.word_count ?? 0), 0))
-const totalImages = computed(() => articles.value.reduce((sum, article) => sum + (article.image_count ?? 0), 0))
-const draftCount = computed(() => articles.value.filter((article) => article.status === 'draft').length)
+const availableYears = computed(() => {
+  const years = new Set([new Date().getFullYear()])
+  for (const article of articles.value) years.add(new Date(article.updated_at).getFullYear())
+  return [...years].sort((a, b) => b - a)
+})
+
+const selectedYearArticles = computed(() =>
+  articles.value.filter((article) => new Date(article.updated_at).getFullYear() === selectedYear.value),
+)
+
+const totalWords = computed(() => selectedYearArticles.value.reduce((sum, article) => sum + (article.word_count ?? 0), 0))
+const totalImages = computed(() =>
+  selectedYearArticles.value.reduce((sum, article) => sum + (article.image_count ?? 0), 0),
+)
+const draftCount = computed(() => selectedYearArticles.value.filter((article) => article.status === 'draft').length)
 
 const dailyRows = computed(() => buildRows('day'))
 const monthlyRows = computed(() => buildRows('month'))
 const yearlyRows = computed(() => buildRows('year'))
 const heatmapWeeks = computed(() => buildHeatmap())
-const heatmapTotal = computed(() => heatmapWeeks.value.flat().reduce((sum, day) => sum + day.total, 0))
+const heatmapColumnStyle = computed(() => ({ '--week-count': heatmapWeeks.value.length }))
+const heatmapTotal = computed(() => heatmapWeeks.value.flat().filter((day) => day.total > 0).length)
 const monthLabels = computed(() => {
   const labels: Array<{ label: string; index: number }> = []
   let last = ''
@@ -50,11 +64,13 @@ const monthLabels = computed(() => {
 
 onMounted(async () => {
   articles.value = await getArticleStats()
+  selectedYear.value = availableYears.value[0] ?? new Date().getFullYear()
 })
 
 function buildRows(unit: 'day' | 'month' | 'year') {
   const map = new Map<string, StatRow>()
-  for (const article of articles.value) {
+  const source = unit === 'year' ? articles.value : selectedYearArticles.value
+  for (const article of source) {
     const date = new Date(article.updated_at)
     const key = formatKey(date, unit)
     const row = map.get(key) ?? { key, total: 0, draft: 0, archived: 0, words: 0, images: 0 }
@@ -69,23 +85,32 @@ function buildRows(unit: 'day' | 'month' | 'year') {
 }
 
 function buildHeatmap() {
-  const today = startOfDay(new Date())
-  const start = startOfWeek(addDays(today, -364))
+  const yearStart = new Date(selectedYear.value, 0, 1)
+  const yearEnd = new Date(selectedYear.value, 11, 31)
+  const start = startOfWeek(yearStart)
+  const end = endOfWeek(yearEnd)
   const daily = new Map(dailyRows.value.map((row) => [row.key, row]))
   const weeks: DayCell[][] = []
   const maxWords = Math.max(...dailyRows.value.map((row) => row.words), 1)
 
-  for (let weekIndex = 0; weekIndex < 53; weekIndex += 1) {
+  const weekCount = Math.floor((end.getTime() - start.getTime()) / (7 * 24 * 60 * 60 * 1000)) + 1
+  for (let weekIndex = 0; weekIndex < weekCount; weekIndex += 1) {
     const week: DayCell[] = []
     for (let dayIndex = 0; dayIndex < 7; dayIndex += 1) {
       const date = addDays(start, weekIndex * 7 + dayIndex)
       const dateKey = formatKey(date, 'day')
       const row = daily.get(dateKey) ?? { key: dateKey, total: 0, draft: 0, archived: 0, words: 0, images: 0 }
+      const isSelectedYear = date.getFullYear() === selectedYear.value
       week.push({
         ...row,
+        total: isSelectedYear ? row.total : 0,
+        draft: isSelectedYear ? row.draft : 0,
+        archived: isSelectedYear ? row.archived : 0,
+        words: isSelectedYear ? row.words : 0,
+        images: isSelectedYear ? row.images : 0,
         date,
         dateKey,
-        level: row.words === 0 ? 0 : Math.min(4, Math.ceil((row.words / maxWords) * 4)),
+        level: !isSelectedYear || row.words === 0 ? 0 : Math.min(4, Math.ceil((row.words / maxWords) * 4)),
       })
     }
     weeks.push(week)
@@ -112,6 +137,12 @@ function startOfWeek(date: Date) {
   return copy
 }
 
+function endOfWeek(date: Date) {
+  const copy = startOfDay(date)
+  copy.setDate(copy.getDate() + (6 - copy.getDay()))
+  return copy
+}
+
 function addDays(date: Date, days: number) {
   const copy = new Date(date)
   copy.setDate(copy.getDate() + days)
@@ -130,7 +161,7 @@ function addDays(date: Date, days: number) {
       <article>
         <FileText :size="20" />
         <span>Articles</span>
-        <strong>{{ articles.length }}</strong>
+        <strong>{{ selectedYearArticles.length }}</strong>
         <small>{{ draftCount }} drafts</small>
       </article>
       <article>
@@ -147,28 +178,45 @@ function addDays(date: Date, days: number) {
       </article>
     </section>
 
-    <section class="heatmap-panel">
-      <header>
-        <h2>{{ heatmapTotal }} writing days in the last year</h2>
-        <div class="legend"><span>Less</span><i v-for="level in 5" :key="level" :data-level="level - 1"></i><span>More</span></div>
-      </header>
-      <div class="heatmap">
-        <div class="months">
-          <span v-for="month in monthLabels" :key="`${month.label}-${month.index}`" :style="{ gridColumn: `${month.index + 1}` }">{{ month.label }}</span>
-        </div>
-        <div class="weekday-labels"><span>Mon</span><span>Wed</span><span>Fri</span></div>
-        <div class="weeks">
-          <div v-for="(week, weekIndex) in heatmapWeeks" :key="weekIndex" class="week">
-            <span
-              v-for="day in week"
-              :key="day.dateKey"
-              class="day"
-              :data-level="day.level"
-              :title="`${day.dateKey}: ${day.total} articles, ${day.words} words, ${day.images} images`"
-            ></span>
+    <section class="activity-layout">
+      <section class="heatmap-panel">
+        <header>
+          <div>
+            <h2>{{ heatmapTotal }} writing days in {{ selectedYear }}</h2>
+            <p>{{ totalWords.toLocaleString() }} words and {{ totalImages.toLocaleString() }} images this year.</p>
+          </div>
+          <div class="legend"><span>Less</span><i v-for="level in 5" :key="level" :data-level="level - 1"></i><span>More</span></div>
+        </header>
+        <div class="heatmap" :style="heatmapColumnStyle">
+          <div class="months">
+            <span v-for="month in monthLabels" :key="`${month.label}-${month.index}`" :style="{ gridColumn: `${month.index + 1}` }">{{ month.label }}</span>
+          </div>
+          <div class="weekday-labels"><span>Mon</span><span>Wed</span><span>Fri</span></div>
+          <div class="weeks">
+            <div v-for="(week, weekIndex) in heatmapWeeks" :key="weekIndex" class="week">
+              <span
+                v-for="day in week"
+                :key="day.dateKey"
+                class="day"
+                :data-level="day.level"
+                :title="`${day.dateKey}: ${day.total} articles, ${day.words} words, ${day.images} images`"
+              ></span>
+            </div>
           </div>
         </div>
-      </div>
+      </section>
+
+      <aside class="year-filter" aria-label="Select statistics year">
+        <button
+          v-for="year in availableYears"
+          :key="year"
+          type="button"
+          :class="{ active: year === selectedYear }"
+          @click="selectedYear = year"
+        >
+          {{ year }}
+        </button>
+      </aside>
     </section>
 
     <section class="grid">
@@ -180,7 +228,7 @@ function addDays(date: Date, days: number) {
           </thead>
           <tbody>
             <tr v-for="row in dailyRows.slice(0, 14)" :key="row.key">
-              <td>{{ row.key }}</td><td>{{ row.total }}</td><td>{{ row.words }}</td><td>{{ row.images }}</td>
+              <td data-label="Day">{{ row.key }}</td><td data-label="Articles">{{ row.total }}</td><td data-label="Words">{{ row.words }}</td><td data-label="Images">{{ row.images }}</td>
             </tr>
           </tbody>
         </table>
@@ -193,7 +241,7 @@ function addDays(date: Date, days: number) {
           </thead>
           <tbody>
             <tr v-for="row in monthlyRows" :key="row.key">
-              <td>{{ row.key }}</td><td>{{ row.total }}</td><td>{{ row.draft }}</td><td>{{ row.archived }}</td><td>{{ row.words }}</td><td>{{ row.images }}</td>
+              <td data-label="Month">{{ row.key }}</td><td data-label="Total">{{ row.total }}</td><td data-label="Draft">{{ row.draft }}</td><td data-label="Archived">{{ row.archived }}</td><td data-label="Words">{{ row.words }}</td><td data-label="Images">{{ row.images }}</td>
             </tr>
           </tbody>
         </table>
@@ -206,7 +254,7 @@ function addDays(date: Date, days: number) {
           </thead>
           <tbody>
             <tr v-for="row in yearlyRows" :key="row.key">
-              <td>{{ row.key }}</td><td>{{ row.total }}</td><td>{{ row.draft }}</td><td>{{ row.archived }}</td><td>{{ row.words }}</td><td>{{ row.images }}</td>
+              <td data-label="Year">{{ row.key }}</td><td data-label="Total">{{ row.total }}</td><td data-label="Draft">{{ row.draft }}</td><td data-label="Archived">{{ row.archived }}</td><td data-label="Words">{{ row.words }}</td><td data-label="Images">{{ row.images }}</td>
             </tr>
           </tbody>
         </table>
@@ -218,7 +266,7 @@ function addDays(date: Date, days: number) {
 <style scoped>
 .header,
 .summary,
-.heatmap-panel,
+.activity-layout,
 .grid {
   max-width: 1120px;
   margin-right: auto;
@@ -258,7 +306,8 @@ small {
 
 .summary article,
 .heatmap-panel,
-.grid > div {
+.grid > div,
+.year-filter {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
@@ -286,20 +335,32 @@ small {
   line-height: 1;
 }
 
-.heatmap-panel {
+.activity-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 124px;
+  gap: 18px;
   margin-bottom: 18px;
+}
+
+.heatmap-panel {
   padding: 20px;
 }
 
 .heatmap-panel header {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
   margin-bottom: 16px;
 }
 
+.heatmap-panel p {
+  margin-top: 6px;
+  font-size: 14px;
+}
+
 .legend {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -320,13 +381,14 @@ small {
   gap: 8px;
   overflow-x: auto;
   padding-bottom: 4px;
+  scrollbar-width: thin;
 }
 
 .months {
   display: grid;
   min-width: 820px;
   grid-column: 2;
-  grid-template-columns: repeat(53, 12px);
+  grid-template-columns: repeat(var(--week-count), 12px);
   gap: 4px;
   color: var(--muted);
   font-size: 12px;
@@ -355,7 +417,7 @@ small {
 .weeks {
   display: grid;
   min-width: 820px;
-  grid-template-columns: repeat(53, 12px);
+  grid-template-columns: repeat(var(--week-count), 12px);
   gap: 4px;
 }
 
@@ -363,6 +425,30 @@ small {
   display: grid;
   grid-template-rows: repeat(7, 12px);
   gap: 4px;
+}
+
+.year-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-self: start;
+  padding: 8px;
+}
+
+.year-filter button {
+  min-height: 40px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font: inherit;
+}
+
+.year-filter button:hover,
+.year-filter button.active {
+  background: var(--accent);
+  color: white;
 }
 
 .day,
@@ -422,8 +508,145 @@ th {
 
 @media (max-width: 900px) {
   .summary,
+  .activity-layout,
   .grid {
     grid-template-columns: 1fr;
+  }
+
+  .year-filter {
+    order: -1;
+    flex-direction: row;
+    overflow-x: auto;
+    padding: 6px;
+  }
+
+  .year-filter button {
+    min-width: 74px;
+    padding: 0 14px;
+  }
+}
+
+@media (max-width: 640px) {
+  .header,
+  .summary,
+  .activity-layout,
+  .grid {
+    max-width: none;
+  }
+
+  .header {
+    margin-bottom: 18px;
+  }
+
+  h1 {
+    font-size: 36px;
+  }
+
+  h2 {
+    font-size: 22px;
+  }
+
+  .summary {
+    gap: 10px;
+  }
+
+  .summary article {
+    grid-template-columns: 30px minmax(0, 1fr);
+    padding: 14px;
+  }
+
+  .summary strong {
+    font-size: 24px;
+  }
+
+  .heatmap-panel {
+    padding: 16px;
+  }
+
+  .heatmap-panel header {
+    display: grid;
+    gap: 12px;
+  }
+
+  .legend {
+    justify-content: flex-start;
+  }
+
+  .legend i,
+  .day {
+    width: 11px;
+    height: 11px;
+    border-radius: 3px;
+  }
+
+  .heatmap {
+    grid-template-columns: 28px minmax(690px, 1fr);
+    gap: 6px;
+  }
+
+  .months,
+  .weeks {
+    min-width: 690px;
+    grid-template-columns: repeat(var(--week-count), 11px);
+    gap: 2px;
+  }
+
+  .weekday-labels,
+  .week {
+    grid-template-rows: repeat(7, 11px);
+    gap: 2px;
+  }
+
+  .weekday-labels {
+    font-size: 11px;
+  }
+
+  .grid {
+    gap: 12px;
+  }
+
+  .grid > div {
+    overflow: visible;
+    padding: 16px;
+  }
+
+  table {
+    min-width: 0;
+  }
+
+  thead {
+    display: none;
+  }
+
+  tbody,
+  tr,
+  td {
+    display: block;
+  }
+
+  tr {
+    border-bottom: 1px solid var(--border);
+    padding: 10px 0;
+  }
+
+  tr:last-child {
+    border-bottom: 0;
+  }
+
+  td {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    border-bottom: 0;
+    padding: 5px 0;
+    text-align: right;
+  }
+
+  td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-weight: 650;
+    text-align: left;
   }
 }
 </style>

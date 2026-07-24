@@ -17,7 +17,7 @@ Private writing app built with Vue 3, TypeScript, Markdown, and Supabase.
 - Local draft buffering in `localStorage` plus debounced remote saves to avoid losing active edits during network latency.
 - Image uploads through Supabase Storage.
 - Live word and image counts in the editor.
-- Daily, monthly, and yearly writing statistics with GitHub-style activity heatmap.
+- Daily, monthly, and yearly writing statistics with a GitHub-style activity heatmap and year switching.
 - Per-user theme settings.
 - Persistent audit logs through a Supabase Edge Function with RLS table fallback.
 
