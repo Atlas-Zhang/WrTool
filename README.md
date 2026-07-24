@@ -1,13 +1,12 @@
 # WrTool
 
-Private writing app built with Vue 3, TypeScript, Toast UI Editor, Markdown, and Supabase.
+Private writing app built with Vue 3, TypeScript, Markdown, and Supabase.
 
 ## Features
 
 - GitHub and Google OAuth through Supabase Auth.
 - Private per-user articles with `draft` and `archived` states.
-- Typora-like single-pane writing with WYSIWYG as the default mode.
-- Markdown source mode for editing raw Markdown when needed.
+- Lightweight Markdown source editor with a rendered preview mode.
 - Outline, focus mode, typewriter mode, table/task/code/image toolbar support.
 - Safe HTML subset rendering for common inline tags and layout tags.
 - Debounced autosave targeting roughly one second of possible data loss.

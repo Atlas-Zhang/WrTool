@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import Editor from '@toast-ui/editor'
-import '@toast-ui/editor/dist/toastui-editor.css'
-import '@toast-ui/editor/dist/theme/toastui-editor-dark.css'
-import { Archive, Code2, Crosshair, ImagePlus, ListTree, Save, Type } from 'lucide-vue-next'
+import DOMPurify from 'dompurify'
+import { Archive, Code2, Crosshair, Eye, ImagePlus, ListTree, Save } from 'lucide-vue-next'
+import MarkdownIt from 'markdown-it'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -17,7 +16,7 @@ import {
 } from '@/lib/articles'
 import type { Article } from '@/lib/types'
 
-type EditorMode = 'wysiwyg' | 'markdown'
+type EditorMode = 'source' | 'preview'
 
 interface OutlineItem {
   id: string
@@ -27,66 +26,35 @@ interface OutlineItem {
 
 const route = useRoute()
 const router = useRouter()
+const markdown = new MarkdownIt({
+  html: true,
+  linkify: true,
+  typographer: true,
+})
+
 const article = ref<Article | null>(null)
 const title = ref('')
 const content = ref('')
 const status = ref('Loading...')
 const saving = ref(false)
 const uploading = ref(false)
-const mode = ref<EditorMode>('wysiwyg')
-const outlineOpen = ref(true)
+const mode = ref<EditorMode>('source')
+const outlineOpen = ref(false)
 const focusMode = ref(false)
 const typewriterMode = ref(false)
-const editorRoot = ref<HTMLElement | null>(null)
-let editor: Editor | null = null
+const textareaRef = ref<HTMLTextAreaElement | null>(null)
 let saveTimer: number | undefined
 let snapshotTimer: number | undefined
-let syncingFromEditor = false
-const allowedHtmlTags = new Set([
-  'a',
-  'abbr',
-  'b',
-  'blockquote',
-  'br',
-  'code',
-  'del',
-  'div',
-  'em',
-  'font',
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-  'hr',
-  'i',
-  'img',
-  'kbd',
-  'li',
-  'mark',
-  'ol',
-  'p',
-  'pre',
-  's',
-  'span',
-  'strong',
-  'sub',
-  'sup',
-  'table',
-  'tbody',
-  'td',
-  'th',
-  'thead',
-  'tr',
-  'u',
-  'ul',
-])
-const allowedHtmlAttrs = new Set(['alt', 'class', 'colspan', 'color', 'face', 'href', 'rowspan', 'src', 'style', 'target', 'title'])
 
 const stats = computed(() => getContentStats(content.value))
 const canSave = computed(() => Boolean(article.value && !saving.value))
-const editorTheme = computed(() => (document.documentElement.style.getPropertyValue('--bg').trim() === '#171817' ? 'dark' : 'default'))
+const previewHtml = computed(() =>
+  DOMPurify.sanitize(markdown.render(content.value), {
+    ADD_TAGS: ['font'],
+    ADD_ATTR: ['class', 'style', 'target', 'color', 'face', 'align', 'width', 'height'],
+    ALLOW_DATA_ATTR: false,
+  }),
+)
 const outline = computed<OutlineItem[]>(() => {
   const rows = content.value.match(/^#{1,6}\s+.+$/gm) ?? []
   return rows.map((row, index) => {
@@ -104,48 +72,7 @@ async function load() {
   article.value = loaded
   title.value = loaded.title
   content.value = loaded.content
-  await nextTick()
-  mountEditor()
   status.value = 'Saved'
-}
-
-function mountEditor() {
-  if (!editorRoot.value || editor) return
-
-  editor = new Editor({
-    el: editorRoot.value,
-    height: '68vh',
-    initialEditType: mode.value,
-    initialValue: content.value,
-    previewStyle: 'tab',
-    theme: editorTheme.value,
-    usageStatistics: false,
-    hideModeSwitch: true,
-    customHTMLSanitizer: sanitizeAllowedHtml,
-    toolbarItems: [
-      ['heading', 'bold', 'italic', 'strike'],
-      ['hr', 'quote'],
-      ['ul', 'ol', 'task'],
-      ['table', 'link'],
-      ['code', 'codeblock'],
-    ],
-    hooks: {
-      addImageBlobHook: async (blob, callback) => {
-        if (!article.value || !(blob instanceof File)) return
-        uploading.value = true
-        const image = await uploadArticleImage(article.value, blob)
-        callback(image.public_url, image.alt_text)
-        uploading.value = false
-      },
-    },
-    events: {
-      change: () => {
-        syncingFromEditor = true
-        content.value = editor?.getMarkdown() ?? ''
-        syncingFromEditor = false
-      },
-    },
-  })
 }
 
 function scheduleSave() {
@@ -170,7 +97,7 @@ async function persist() {
   const saved = await saveArticle({
     id: article.value.id,
     title: title.value.trim() || 'Untitled',
-    content: editor?.getMarkdown() ?? content.value,
+    content: content.value,
   })
   article.value = saved
   title.value = saved.title
@@ -193,67 +120,51 @@ async function archiveCurrent() {
   await router.push('/')
 }
 
-function switchMode(nextMode: EditorMode) {
-  if (!editor || mode.value === nextMode) return
-  mode.value = nextMode
-  editor.changeMode(nextMode, true)
-  editor.focus()
-}
-
-function scrollToHeading(item: OutlineItem) {
-  if (!editor) return
-  const text = item.text.trim()
-  const root = editorRoot.value
-  const candidates = root?.querySelectorAll('.toastui-editor-contents h1, .toastui-editor-contents h2, .toastui-editor-contents h3, .toastui-editor-contents h4, .toastui-editor-contents h5, .toastui-editor-contents h6')
-  const target = Array.from(candidates ?? []).find((node) => node.textContent?.trim() === text)
-  target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-}
-
 async function uploadImage(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
-  if (!file || !article.value || !editor) return
+  if (!file || !article.value) return
+
   uploading.value = true
   const image = await uploadArticleImage(article.value, file)
-  editor.exec('addImage', { imageUrl: image.public_url, altText: image.alt_text })
-  content.value = editor.getMarkdown()
+  insertMarkdown(`![${image.alt_text}](${image.public_url})`)
   uploading.value = false
   input.value = ''
 }
 
-function sanitizeAllowedHtml(html: string) {
-  const documentFragment = new DOMParser().parseFromString(`<template>${html}</template>`, 'text/html')
-  const template = documentFragment.querySelector('template')
-  if (!template) return ''
+async function insertMarkdown(markdownText: string) {
+  const textarea = textareaRef.value
+  const start = textarea?.selectionStart ?? content.value.length
+  const end = textarea?.selectionEnd ?? start
+  const prefix = content.value.slice(0, start)
+  const suffix = content.value.slice(end)
+  const needsLeadingBreak = prefix.length > 0 && !prefix.endsWith('\n\n')
+  const needsTrailingBreak = suffix.length > 0 && !suffix.startsWith('\n\n')
+  const insertion = `${needsLeadingBreak ? '\n\n' : ''}${markdownText}${needsTrailingBreak ? '\n\n' : ''}`
+  content.value = `${prefix}${insertion}${suffix}`
+  mode.value = 'source'
+  await nextTick()
+  textareaRef.value?.focus()
+  const cursor = start + insertion.length
+  textareaRef.value?.setSelectionRange(cursor, cursor)
+}
 
-  for (const element of Array.from(template.content.querySelectorAll('*'))) {
-    const tagName = element.tagName.toLowerCase()
-    if (!allowedHtmlTags.has(tagName)) {
-      element.replaceWith(documentFragment.createTextNode(element.textContent ?? ''))
-      continue
+function scrollToHeading(item: OutlineItem) {
+  if (mode.value !== 'preview') {
+    const index = content.value.indexOf(item.text)
+    if (index >= 0) {
+      textareaRef.value?.focus()
+      textareaRef.value?.setSelectionRange(index, index + item.text.length)
     }
-
-    for (const attribute of Array.from(element.attributes)) {
-      const attrName = attribute.name.toLowerCase()
-      const attrValue = attribute.value.trim()
-      const isUri = attrName === 'href' || attrName === 'src'
-      const isSafeUri = !isUri || /^(https?:|data:image\/(?:png|jpe?g|gif|webp);base64,|\/)/i.test(attrValue)
-      const isSafeStyle =
-        attrName !== 'style' ||
-        (/^[a-z-]+\s*:\s*[^;<>"]+;?(\s*[a-z-]+\s*:\s*[^;<>"]+;?)*$/i.test(attrValue) &&
-          !/url\s*\(|expression\s*\(|behavior\s*:/i.test(attrValue))
-
-      if (!allowedHtmlAttrs.has(attrName) || attrName.startsWith('on') || !isSafeUri || !isSafeStyle) {
-        element.removeAttribute(attribute.name)
-      }
-    }
+    return
   }
 
-  return template.innerHTML
+  const headings = document.querySelectorAll('.markdown-preview h1, .markdown-preview h2, .markdown-preview h3, .markdown-preview h4, .markdown-preview h5, .markdown-preview h6')
+  const target = Array.from(headings).find((node) => node.textContent?.trim() === item.text)
+  target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 }
 
 watch([title, content], () => {
-  if (!syncingFromEditor) content.value = editor?.getMarkdown() ?? content.value
   scheduleSave()
   scheduleSnapshot()
 })
@@ -261,13 +172,12 @@ onMounted(load)
 onBeforeUnmount(() => {
   window.clearTimeout(saveTimer)
   window.clearTimeout(snapshotTimer)
-  editor?.destroy()
 })
 </script>
 
 <template>
   <AppShell>
-    <section class="editor-shell" :class="{ focused: focusMode, typewriter: typewriterMode, 'outline-closed': !outlineOpen }">
+    <section class="editor-shell" :class="{ focused: focusMode, typewriter: typewriterMode, 'outline-open': outlineOpen }">
       <aside class="outline" aria-label="Document outline">
         <div class="outline-title">Outline</div>
         <button v-for="item in outline" :key="item.id" type="button" :style="{ paddingLeft: `${8 + (item.level - 1) * 12}px` }" @click="scrollToHeading(item)">
@@ -282,17 +192,17 @@ onBeforeUnmount(() => {
           <div class="meta">
             <span>{{ stats.wordCount }} words</span>
             <span>{{ stats.imageCount }} images</span>
-            <span>{{ mode === 'wysiwyg' ? 'Write' : 'Markdown' }}</span>
+            <span>{{ mode === 'source' ? 'Markdown' : 'Preview' }}</span>
             <span>{{ uploading ? 'Uploading image...' : status }}</span>
           </div>
         </header>
 
-        <div class="toolbar">
-          <button type="button" :class="{ active: mode === 'wysiwyg' }" data-tip="Write mode" title="Write mode" @click="switchMode('wysiwyg')">
-            <Type :size="18" />
-          </button>
-          <button type="button" :class="{ active: mode === 'markdown' }" data-tip="Markdown source" title="Markdown source" @click="switchMode('markdown')">
+        <div class="toolbar" aria-label="Editor toolbar">
+          <button type="button" :class="{ active: mode === 'source' }" data-tip="Markdown source" title="Markdown source" @click="mode = 'source'">
             <Code2 :size="18" />
+          </button>
+          <button type="button" :class="{ active: mode === 'preview' }" data-tip="Preview" title="Preview" @click="mode = 'preview'">
+            <Eye :size="18" />
           </button>
           <button type="button" :class="{ active: outlineOpen }" data-tip="Outline" title="Outline" @click="outlineOpen = !outlineOpen">
             <ListTree :size="18" />
@@ -311,7 +221,18 @@ onBeforeUnmount(() => {
           <button type="button" data-tip="Archive" title="Archive" :disabled="!article" @click="archiveCurrent"><Archive :size="18" /></button>
         </div>
 
-        <div ref="editorRoot" class="typora-editor"></div>
+        <div class="editor-card">
+          <textarea
+            v-if="mode === 'source'"
+            ref="textareaRef"
+            v-model="content"
+            aria-label="Markdown source editor"
+            class="markdown-source"
+            spellcheck="true"
+            placeholder="Write Markdown here..."
+          />
+          <article v-else class="markdown-preview" v-html="previewHtml"></article>
+        </div>
       </main>
     </section>
   </AppShell>
@@ -320,14 +241,13 @@ onBeforeUnmount(() => {
 <style scoped>
 .editor-shell {
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
-  gap: 28px;
-  align-items: start;
   min-height: calc(100vh - 68px);
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
 }
 
-.editor-shell.outline-closed {
-  grid-template-columns: minmax(0, 1fr);
+.editor-shell.outline-open {
+  grid-template-columns: 220px minmax(0, 1fr);
 }
 
 .writer {
@@ -335,6 +255,7 @@ onBeforeUnmount(() => {
 }
 
 .outline {
+  display: none;
   position: sticky;
   top: 24px;
   max-height: calc(100vh - 48px);
@@ -344,15 +265,28 @@ onBeforeUnmount(() => {
   padding: 6px 16px 10px 0;
 }
 
-.outline-closed .outline,
+.outline-open .outline {
+  display: block;
+}
+
+.focused {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .focused .outline {
   display: none;
+}
+
+.focused .writer {
+  width: 100%;
+  max-width: calc(var(--reading-width) + 120px);
+  margin: 0 auto;
 }
 
 .outline-title {
   margin: 0 0 12px 8px;
   color: var(--text);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 750;
   text-transform: uppercase;
 }
@@ -387,9 +321,9 @@ onBeforeUnmount(() => {
 
 .editor-header {
   display: grid;
-  gap: 10px;
   max-width: var(--reading-width);
-  margin: 0 auto 12px;
+  gap: 8px;
+  margin: 0 auto 10px;
 }
 
 .title {
@@ -398,35 +332,35 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--border);
   background: transparent;
   color: var(--text);
-  font-size: clamp(36px, 6vw, 64px);
-  font-weight: 750;
-  line-height: 1.05;
+  font-size: clamp(28px, 4.5vw, 46px);
+  font-weight: 740;
+  line-height: 1.1;
   outline: none;
-  padding: 8px 0;
+  padding: 2px 0 10px;
 }
 
 .meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 8px 14px;
   color: var(--muted);
   font-size: 13px;
 }
 
 .toolbar {
   display: flex;
+  max-width: var(--reading-width);
   flex-wrap: wrap;
   gap: 8px;
-  max-width: var(--reading-width);
-  margin: 0 auto 14px;
+  margin: 0 auto 12px;
 }
 
 .toolbar button,
 .icon-button {
   position: relative;
   display: grid;
-  width: 40px;
-  height: 40px;
+  width: 38px;
+  height: 38px;
   place-items: center;
 }
 
@@ -460,8 +394,8 @@ onBeforeUnmount(() => {
 
 .toolbar .active {
   border-color: var(--accent);
-  color: var(--accent);
   background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  color: var(--accent);
 }
 
 .typewriter-icon {
@@ -479,7 +413,9 @@ onBeforeUnmount(() => {
   display: none;
 }
 
-.typora-editor {
+.editor-card {
+  max-width: var(--reading-width);
+  margin: 0 auto;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -487,96 +423,74 @@ onBeforeUnmount(() => {
   box-shadow: var(--shadow);
 }
 
-.typora-editor :deep(.toastui-editor-defaultUI) {
+.markdown-source,
+.markdown-preview {
+  min-height: 68vh;
+  width: 100%;
   border: 0;
   background: var(--surface);
   color: var(--text);
-}
-
-.typora-editor :deep(.toastui-editor-toolbar) {
-  border-bottom-color: var(--border);
-  background: var(--surface-soft);
-}
-
-.typora-editor :deep(.toastui-editor-defaultUI-toolbar) {
-  justify-content: center;
-  min-height: 48px;
-  border-bottom-color: var(--border);
-}
-
-.typora-editor :deep(.toastui-editor-toolbar-group) {
-  display: flex;
-  align-items: center;
-}
-
-.typora-editor :deep(.toastui-editor-toolbar-icons) {
-  width: 32px;
-  height: 32px;
-}
-
-.typora-editor :deep(.toastui-editor-toolbar-icons) {
-  border-radius: 6px;
-}
-
-.typora-editor :deep(.toastui-editor-contents),
-.typora-editor :deep(.ProseMirror),
-.typora-editor :deep(.toastui-editor-md-container .toastui-editor) {
-  color: var(--text);
   font-family: var(--reading-font);
   font-size: var(--reading-size);
-  line-height: 1.7;
+  line-height: 1.75;
+  outline: none;
+  padding: 36px clamp(24px, 6vw, 64px);
 }
 
-.typora-editor :deep(.toastui-editor-contents font),
-.typora-editor :deep(.toastui-editor-contents span),
-.typora-editor :deep(.toastui-editor-contents p),
-.typora-editor :deep(.toastui-editor-contents div) {
-  max-width: 100%;
+.markdown-source {
+  display: block;
+  resize: vertical;
 }
 
-.typora-editor :deep(.toastui-editor-contents) {
-  max-width: var(--reading-width);
-  margin: 0 auto;
-  padding: 42px clamp(24px, 6vw, 64px);
+.markdown-preview {
+  overflow-wrap: anywhere;
 }
 
-.typora-editor :deep(.toastui-editor-contents h1),
-.typora-editor :deep(.toastui-editor-contents h2),
-.typora-editor :deep(.toastui-editor-contents h3) {
+.markdown-preview :deep(h1),
+.markdown-preview :deep(h2),
+.markdown-preview :deep(h3) {
   letter-spacing: 0;
   line-height: 1.22;
 }
 
-.typora-editor :deep(.toastui-editor-contents img) {
+.markdown-preview :deep(img) {
+  display: block;
   max-width: 100%;
+  height: auto;
   border-radius: 8px;
 }
 
-.typora-editor :deep(.toastui-editor-md-container) {
-  background: var(--surface);
+.markdown-preview :deep(pre) {
+  overflow-x: auto;
+  border-radius: 8px;
+  background: var(--surface-alt);
+  padding: 14px;
 }
 
-.focused {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.focused .writer {
-  max-width: calc(var(--reading-width) + 120px);
-  margin: 0 auto;
+.markdown-preview :deep(table) {
   width: 100%;
+  border-collapse: collapse;
 }
 
-.typewriter :deep(.toastui-editor-ww-container),
-.typewriter :deep(.toastui-editor-md-container) {
-  scroll-padding-top: 28vh;
+.markdown-preview :deep(th),
+.markdown-preview :deep(td) {
+  border: 1px solid var(--border);
+  padding: 8px 10px;
+}
+
+.typewriter .markdown-source,
+.typewriter .markdown-preview {
+  padding-top: 24vh;
 }
 
 @media (max-width: 1020px) {
-  .editor-shell {
+  .editor-shell,
+  .editor-shell.outline-open {
     grid-template-columns: 1fr;
   }
 
-  .outline {
+  .outline,
+  .outline-open .outline {
     display: none;
   }
 }
@@ -587,38 +501,27 @@ onBeforeUnmount(() => {
   }
 
   .editor-header,
-  .toolbar {
+  .toolbar,
+  .editor-card {
     max-width: none;
   }
 
-  .editor-header {
-    gap: 8px;
-    margin-bottom: 10px;
-  }
-
   .title {
-    font-size: clamp(32px, 9vw, 44px);
-    line-height: 1.08;
-  }
-
-  .meta {
-    gap: 8px 12px;
-    font-size: 12px;
+    font-size: clamp(28px, 7.5vw, 38px);
   }
 
   .toolbar {
     overflow-x: auto;
     flex-wrap: nowrap;
     gap: 6px;
-    margin-bottom: 12px;
     padding-bottom: 4px;
   }
 
   .toolbar button,
   .icon-button {
     flex: 0 0 auto;
-    width: 38px;
-    height: 38px;
+    width: 36px;
+    height: 36px;
   }
 
   .toolbar button::after,
@@ -626,25 +529,15 @@ onBeforeUnmount(() => {
     display: none;
   }
 
-  .typora-editor {
+  .editor-card {
     border-radius: 7px;
     box-shadow: none;
   }
 
-  .typora-editor :deep(.toastui-editor-contents) {
-    padding: 22px 18px;
-  }
-
-  .typora-editor :deep(.toastui-editor-defaultUI-toolbar) {
-    overflow-x: auto;
-    justify-content: flex-start;
-    min-height: 42px;
-    padding: 4px 8px;
-  }
-
-  .typora-editor :deep(.toastui-editor-toolbar-icons) {
-    width: 30px;
-    height: 30px;
+  .markdown-source,
+  .markdown-preview {
+    min-height: 64vh;
+    padding: 24px 18px;
   }
 }
 </style>
