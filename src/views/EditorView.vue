@@ -22,6 +22,13 @@ interface OutlineItem {
   text: string
 }
 
+interface LocalDraft {
+  articleId: string
+  title: string
+  content: string
+  updatedAt: number
+}
+
 const route = useRoute()
 const router = useRouter()
 const markdown = new MarkdownIt({
@@ -46,6 +53,8 @@ const activeLine = ref(0)
 let desiredColumn = 0
 let saveTimer: number | undefined
 let snapshotTimer: number | undefined
+let remoteSaveQueued = false
+let loadingDraft = true
 
 const lines = computed(() => content.value.split('\n'))
 const stats = computed(() => getContentStats(content.value))
@@ -64,10 +73,19 @@ const outline = computed<OutlineItem[]>(() => {
 
 async function load() {
   const loaded = await getArticle(String(route.params.id))
+  const localDraft = readLocalDraft(loaded.id)
   article.value = loaded
-  title.value = loaded.title
-  content.value = loaded.content
-  status.value = 'Saved'
+  if (localDraft && localDraft.updatedAt > new Date(loaded.updated_at).getTime()) {
+    title.value = localDraft.title
+    content.value = localDraft.content
+    status.value = 'Recovered local draft'
+  } else {
+    title.value = loaded.title
+    content.value = loaded.content
+    writeLocalDraft(loaded.id)
+    status.value = 'Saved'
+  }
+  loadingDraft = false
 }
 
 function scheduleSave() {
@@ -89,16 +107,26 @@ async function persist() {
   if (!article.value || saving.value) return
   saving.value = true
   status.value = 'Saving...'
+  const articleId = article.value.id
+  const draftTitle = title.value.trim() || 'Untitled'
+  const draftContent = content.value
+  const draftUpdatedAt = Date.now()
+  writeLocalDraft(articleId, draftUpdatedAt)
   const saved = await saveArticle({
-    id: article.value.id,
-    title: title.value.trim() || 'Untitled',
-    content: content.value,
+    id: articleId,
+    title: draftTitle,
+    content: draftContent,
   })
   article.value = saved
-  title.value = saved.title
-  content.value = saved.content
-  status.value = `Saved ${new Date().toLocaleTimeString()}`
+  const latestDraft = readLocalDraft(articleId)
+  const changedDuringSave =
+    latestDraft && latestDraft.updatedAt > draftUpdatedAt && (latestDraft.title !== draftTitle || latestDraft.content !== draftContent)
+  status.value = changedDuringSave ? 'Draft changed' : `Saved ${new Date().toLocaleTimeString()}`
   saving.value = false
+  if (changedDuringSave || remoteSaveQueued) {
+    remoteSaveQueued = false
+    scheduleSave()
+  }
 }
 
 async function snapshot() {
@@ -192,10 +220,10 @@ async function handleLineKeydown(event: KeyboardEvent, index: number) {
   if (event.key === 'Enter') {
     event.preventDefault()
     const start = textarea.selectionStart
-    const value = lines.value[index] ?? ''
-    updateLine(index, value.slice(0, start))
-    const nextLine = value.slice(start)
     const next = [...lines.value]
+    const value = next[index] ?? ''
+    next[index] = value.slice(0, start)
+    const nextLine = value.slice(start)
     next.splice(index + 1, 0, nextLine)
     content.value = next.join('\n')
     await activateLine(index + 1)
@@ -229,6 +257,13 @@ function scrollToHeading(item: OutlineItem) {
 }
 
 watch([title, content], () => {
+  if (loadingDraft || !article.value) return
+  writeLocalDraft(article.value.id)
+  if (saving.value) {
+    remoteSaveQueued = true
+    status.value = 'Draft changed'
+    return
+  }
   scheduleSave()
   scheduleSnapshot()
 })
@@ -236,7 +271,33 @@ onMounted(load)
 onBeforeUnmount(() => {
   window.clearTimeout(saveTimer)
   window.clearTimeout(snapshotTimer)
+  if (article.value) writeLocalDraft(article.value.id)
 })
+
+function draftKey(articleId: string) {
+  return `wrtool:draft:${articleId}`
+}
+
+function readLocalDraft(articleId: string): LocalDraft | null {
+  try {
+    const raw = localStorage.getItem(draftKey(articleId))
+    if (!raw) return null
+    const draft = JSON.parse(raw) as LocalDraft
+    return draft.articleId === articleId ? draft : null
+  } catch {
+    return null
+  }
+}
+
+function writeLocalDraft(articleId: string, updatedAt = Date.now()) {
+  const draft: LocalDraft = {
+    articleId,
+    title: title.value,
+    content: content.value,
+    updatedAt,
+  }
+  localStorage.setItem(draftKey(articleId), JSON.stringify(draft))
+}
 </script>
 
 <template>

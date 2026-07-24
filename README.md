@@ -14,6 +14,7 @@ Private writing app built with Vue 3, TypeScript, Markdown, and Supabase.
 - Markdown style templates can be saved, applied, and paired with uploaded custom fonts.
 - Markdown CSS editor includes line numbers, basic syntax highlighting, and one-click formatting.
 - Debounced autosave targeting roughly one second of possible data loss.
+- Local draft buffering in `localStorage` plus debounced remote saves to avoid losing active edits during network latency.
 - Image uploads through Supabase Storage.
 - Live word and image counts in the editor.
 - Monthly and yearly writing statistics.

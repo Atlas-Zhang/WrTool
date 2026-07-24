@@ -39,6 +39,7 @@ Build a private writing website deployed as a static Vue app on GitHub Pages, wi
 - Article states: `draft` and `archived`.
 - Article list, archive list, Typora-like editor, outline, focus/typewriter modes, Markdown source mode, yearly/monthly statistics, and theme settings.
 - Automatic debounced draft persistence with low-frequency background snapshots.
+- Active edits are buffered immediately in `localStorage`; remote autosave must not overwrite local title/content while the user is still typing.
 
 ## Out of Scope for the First Version
 
