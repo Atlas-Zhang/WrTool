@@ -1,11 +1,25 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from 'vue'
+import { FilePlus2, Upload } from 'lucide-vue-next'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 
 import AppShell from '@/components/AppShell.vue'
 import { user } from '@/lib/auth'
-import { applyTheme, defaultTheme, getTheme, saveTheme } from '@/lib/theme'
+import {
+  applyTheme,
+  builtinMarkdownTemplates,
+  defaultTheme,
+  getTheme,
+  listMarkdownStyleTemplates,
+  saveMarkdownStyleTemplate,
+  saveTheme,
+  uploadThemeFont,
+} from '@/lib/theme'
+import type { MarkdownStyleTemplate } from '@/lib/types'
 
 const saved = ref('Loaded')
+const templateName = ref('')
+const templates = ref<MarkdownStyleTemplate[]>([])
+const fontUploadStatus = ref('')
 const theme = reactive({ ...defaultTheme })
 let saveTimer: number | undefined
 
@@ -13,8 +27,50 @@ onMounted(async () => {
   if (!user.value) return
   const existing = await getTheme(user.value.id)
   Object.assign(theme, existing ?? defaultTheme)
+  templates.value = await listMarkdownStyleTemplates(user.value.id)
   applyTheme(theme)
 })
+
+const allTemplates = computed(() => [
+  ...builtinMarkdownTemplates.map((template) => ({
+    id: `builtin-${template.name}`,
+    name: template.name,
+    css: template.css,
+    font_family: null,
+    font_url: null,
+    builtin: true,
+  })),
+  ...templates.value.map((template) => ({ ...template, builtin: false })),
+])
+
+function applyTemplate(css: string) {
+  theme.markdown_css = css
+}
+
+async function saveCurrentTemplate() {
+  if (!user.value || !templateName.value.trim()) return
+  saved.value = 'Saving template...'
+  const template = await saveMarkdownStyleTemplate(user.value.id, {
+    name: templateName.value.trim(),
+    css: theme.markdown_css,
+    font_family: null,
+    font_url: null,
+  })
+  templates.value = [template, ...templates.value]
+  templateName.value = ''
+  saved.value = 'Template saved'
+}
+
+async function uploadFont(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file || !user.value) return
+  fontUploadStatus.value = 'Uploading font...'
+  const font = await uploadThemeFont(user.value.id, file)
+  theme.markdown_css = `${font.css}\n\n${theme.markdown_css}`.trim()
+  fontUploadStatus.value = `Font ready: ${font.fontFamily}`
+  input.value = ''
+}
 
 watch(
   theme,
@@ -77,6 +133,24 @@ watch(
           placeholder="h1 { font-size: 2rem; }\np { line-height: 1.9; }\nimg { display: block; margin: 1rem auto; max-width: 80%; }"
         ></textarea>
       </label>
+      <div class="wide template-actions">
+        <input v-model="templateName" type="text" placeholder="Template name" />
+        <button type="button" :disabled="!templateName.trim()" @click="saveCurrentTemplate">
+          <FilePlus2 :size="18" />Save template
+        </button>
+        <label class="font-upload">
+          <Upload :size="18" />Upload font
+          <input type="file" accept=".woff2,.woff,.ttf,.otf,font/*" @change="uploadFont" />
+        </label>
+        <span>{{ fontUploadStatus }}</span>
+      </div>
+      <section class="wide templates">
+        <h2>Style Templates</h2>
+        <button v-for="template in allTemplates" :key="template.id" type="button" @click="applyTemplate(template.css)">
+          <strong>{{ template.name }}</strong>
+          <span>{{ template.builtin ? 'Built in' : 'Saved' }}</span>
+        </button>
+      </section>
     </section>
 
     <article class="preview markdown-scope">
@@ -136,8 +210,19 @@ label.wide {
 
 select,
 input[type='range'],
+input[type='text'],
 textarea {
   width: 100%;
+}
+
+input[type='text'] {
+  min-height: 42px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  outline: none;
+  padding: 8px 10px;
 }
 
 textarea {
@@ -184,8 +269,66 @@ input[type='color'] {
   height: auto;
 }
 
+.template-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto minmax(120px, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+
+.template-actions button,
+.font-upload {
+  display: flex;
+  min-height: 42px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  padding: 8px 12px;
+}
+
+.font-upload input {
+  display: none;
+}
+
+.template-actions span {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.templates {
+  display: grid;
+  gap: 10px;
+}
+
+.templates h2 {
+  margin: 0;
+}
+
+.templates button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  text-align: left;
+}
+
+.templates span {
+  color: var(--muted);
+  font-size: 13px;
+}
+
 @media (max-width: 760px) {
   .settings {
+    grid-template-columns: 1fr;
+  }
+
+  .template-actions {
     grid-template-columns: 1fr;
   }
 }

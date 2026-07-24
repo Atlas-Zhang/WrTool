@@ -9,6 +9,8 @@ export type AuditAction =
   | 'draft_snapshotted'
   | 'image_uploaded'
   | 'theme_updated'
+  | 'markdown_template_saved'
+  | 'font_uploaded'
   | 'signed_in'
 
 export interface Article {
@@ -56,6 +58,17 @@ export interface ThemeSettings {
   updated_at: string
 }
 
+export interface MarkdownStyleTemplate {
+  id: string
+  user_id: string
+  name: string
+  css: string
+  font_family: string | null
+  font_url: string | null
+  created_at: string
+  updated_at: string
+}
+
 export interface AuditLog {
   id: string
   user_id: string
@@ -92,6 +105,15 @@ export interface Database {
         Row: ThemeSettings
         Insert: Omit<ThemeSettings, 'id' | 'updated_at'> & { id?: string; updated_at?: string }
         Update: Partial<Omit<ThemeSettings, 'id' | 'user_id'>>
+      }
+      markdown_style_templates: {
+        Row: MarkdownStyleTemplate
+        Insert: Omit<MarkdownStyleTemplate, 'id' | 'created_at' | 'updated_at'> & {
+          id?: string
+          created_at?: string
+          updated_at?: string
+        }
+        Update: Partial<Omit<MarkdownStyleTemplate, 'id' | 'user_id' | 'created_at'>>
       }
       audit_logs: {
         Row: AuditLog

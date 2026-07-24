@@ -1,4 +1,4 @@
-import type { ThemeSettings } from './types'
+import type { MarkdownStyleTemplate, ThemeSettings } from './types'
 import { writeAudit } from './articles'
 import { supabase } from './supabase'
 
@@ -10,6 +10,36 @@ export const defaultTheme = {
   reading_width: 760,
   markdown_css: '',
 }
+
+export const builtinMarkdownTemplates = [
+  {
+    name: 'Typora Clean',
+    css: `h1 { font-size: 2.2rem; margin: 1.4rem 0 0.8rem; }
+h2 { font-size: 1.55rem; margin: 1.2rem 0 0.6rem; border-bottom: 1px solid var(--border); padding-bottom: 0.25rem; }
+p { line-height: 1.9; margin: 0.75rem 0; }
+blockquote { border-left: 3px solid var(--accent); color: var(--muted); margin: 1rem 0; padding-left: 1rem; }
+img { display: block; max-width: 88%; margin: 1.2rem auto; border-radius: 8px; }
+code { background: var(--surface-alt); border-radius: 4px; padding: 0.1rem 0.3rem; }`,
+  },
+  {
+    name: 'Magazine',
+    css: `h1 { font-size: 2.45rem; line-height: 1.05; margin: 1.5rem 0 1rem; }
+h2 { font-size: 1.7rem; margin-top: 1.4rem; }
+p { line-height: 1.85; margin: 0.85rem 0; }
+strong { color: var(--accent); }
+img { width: 100%; margin: 1.4rem 0; border-radius: 4px; }
+table { font-size: 0.92em; }`,
+  },
+  {
+    name: 'Technical Notes',
+    css: `h1, h2, h3 { font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
+h1 { font-size: 2rem; }
+h2 { font-size: 1.35rem; margin-top: 1.35rem; }
+p, li { line-height: 1.75; }
+pre { background: #1f2328; color: #f6f8fa; border-radius: 8px; padding: 1rem; }
+img { max-width: 100%; border: 1px solid var(--border); border-radius: 8px; }`,
+  },
+]
 
 export async function getTheme(userId: string): Promise<ThemeSettings | null> {
   const { data, error } = await supabase.from('themes').select('*').eq('user_id', userId).maybeSingle()
@@ -30,6 +60,65 @@ export async function saveTheme(
   if (error) throw error
   await writeAudit('theme_updated', 'theme', data.id)
   return data as ThemeSettings
+}
+
+export async function listMarkdownStyleTemplates(userId: string): Promise<MarkdownStyleTemplate[]> {
+  const { data, error } = await supabase
+    .from('markdown_style_templates')
+    .select('*')
+    .eq('user_id', userId)
+    .order('updated_at', { ascending: false })
+  if (error) throw error
+  return data as MarkdownStyleTemplate[]
+}
+
+export async function saveMarkdownStyleTemplate(
+  userId: string,
+  template: Pick<MarkdownStyleTemplate, 'name' | 'css' | 'font_family' | 'font_url'>,
+): Promise<MarkdownStyleTemplate> {
+  const { data, error } = await supabase
+    .from('markdown_style_templates')
+    .insert({ user_id: userId, ...template })
+    .select('*')
+    .single()
+  if (error) throw error
+  await writeAudit('markdown_template_saved', 'markdown_style_template', data.id)
+  return data as MarkdownStyleTemplate
+}
+
+export async function uploadThemeFont(userId: string, file: File) {
+  const extension = file.name.split('.').pop()?.toLowerCase() || 'font'
+  const fontFamily = file.name.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_-]/g, '-')
+  const path = `${userId}/${crypto.randomUUID()}.${extension}`
+  const { error } = await supabase.storage.from('theme-fonts').upload(path, file, {
+    cacheControl: '31536000',
+    upsert: false,
+  })
+  if (error) throw error
+
+  const { data } = supabase.storage.from('theme-fonts').getPublicUrl(path)
+  await writeAudit('font_uploaded', 'theme_font', null, { storage_path: path, font_family: fontFamily })
+  return {
+    fontFamily,
+    publicUrl: data.publicUrl,
+    css: `@font-face {
+  font-family: "${fontFamily}";
+  src: url("${data.publicUrl}") format("${fontFormat(extension)}");
+  font-display: swap;
+}
+
+body, p, li {
+  font-family: "${fontFamily}", var(--reading-font);
+}`,
+  }
+}
+
+function fontFormat(extension: string) {
+  if (extension === 'woff2') return 'woff2'
+  if (extension === 'woff') return 'woff'
+  if (extension === 'otf') return 'opentype'
+  if (extension === 'ttf') return 'truetype'
+  return extension
 }
 
 export function applyTheme(
@@ -71,7 +160,13 @@ function scopeMarkdownCss(css: string) {
     .replace(/expression\s*\([^)]*\)/gi, '')
     .replace(/behavior\s*:[^;]+;?/gi, '')
 
-  return safeCss
+  const globalRules = safeCss
+    .split('}')
+    .filter((block) => block.trim().startsWith('@font-face') && block.includes('{'))
+    .map((block) => `${block}}`)
+    .join('\n')
+
+  const scopedRules = safeCss
     .split('}')
     .map((block) => {
       const [selectorPart, body] = block.split('{')
@@ -86,4 +181,6 @@ function scopeMarkdownCss(css: string) {
     })
     .filter(Boolean)
     .join('\n')
+
+  return `${globalRules}\n${scopedRules}`
 }

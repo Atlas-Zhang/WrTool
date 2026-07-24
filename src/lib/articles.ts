@@ -168,6 +168,8 @@ export async function writeAudit(
     | 'draft_snapshotted'
     | 'image_uploaded'
     | 'theme_updated'
+    | 'markdown_template_saved'
+    | 'font_uploaded'
     | 'signed_in',
   entityType: string,
   entityId: string | null,

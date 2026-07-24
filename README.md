@@ -11,6 +11,7 @@ Private writing app built with Vue 3, TypeScript, Markdown, and Supabase.
 - Outline, focus mode, typewriter mode, table/task/code/image toolbar support.
 - Safe HTML subset rendering for common inline tags and layout tags.
 - Custom Markdown CSS in Theme settings, scoped to rendered Markdown content.
+- Markdown style templates can be saved, applied, and paired with uploaded custom fonts.
 - Debounced autosave targeting roughly one second of possible data loss.
 - Image uploads through Supabase Storage.
 - Live word and image counts in the editor.
@@ -22,7 +23,7 @@ Private writing app built with Vue 3, TypeScript, Markdown, and Supabase.
 
 1. Create a Supabase project.
 2. Enable GitHub and Google OAuth providers in Supabase Auth.
-3. Run the SQL migrations in `supabase/migrations`. For an existing database that already ran earlier migrations, also run `0002_markdown_editor_and_images.sql` and `0003_markdown_custom_css.sql`.
+3. Run the SQL migrations in `supabase/migrations`. For an existing database that already ran earlier migrations, also run `0002_markdown_editor_and_images.sql`, `0003_markdown_custom_css.sql`, and `0004_markdown_style_templates_and_fonts.sql`.
 4. Copy `.env.example` to `.env` and fill:
 
 ```bash
@@ -50,10 +51,44 @@ The function uses Supabase-managed `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY
 
 ## Storage
 
-The migrations create a public `article-images` bucket and object policies scoped by user id. Uploaded image paths are stored as:
+The migrations create public `article-images` and `theme-fonts` buckets with object policies scoped by user id. Uploaded image paths are stored as:
 
 ```text
 {user_id}/{article_id}/{uuid}.{extension}
+```
+
+Uploaded font paths are stored as:
+
+```text
+{user_id}/{uuid}.{extension}
+```
+
+## Markdown CSS Template
+
+```css
+h1 {
+  font-size: 2.2rem;
+  line-height: 1.12;
+  margin: 1.4rem 0 0.8rem;
+}
+
+h2 {
+  font-size: 1.55rem;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.25rem;
+}
+
+p,
+li {
+  line-height: 1.9;
+}
+
+img {
+  display: block;
+  max-width: 88%;
+  margin: 1.2rem auto;
+  border-radius: 8px;
+}
 ```
 
 ## GitHub Pages

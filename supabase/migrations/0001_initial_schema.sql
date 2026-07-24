@@ -55,10 +55,22 @@ create table if not exists public.audit_logs (
   created_at timestamptz not null default now()
 );
 
+create table if not exists public.markdown_style_templates (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  name text not null,
+  css text not null default '',
+  font_family text,
+  font_url text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 create index if not exists articles_user_status_updated_idx on public.articles(user_id, status, updated_at desc);
 create index if not exists draft_snapshots_article_created_idx on public.draft_snapshots(article_id, created_at desc);
 create index if not exists article_images_article_created_idx on public.article_images(article_id, created_at desc);
 create index if not exists audit_logs_user_created_idx on public.audit_logs(user_id, created_at desc);
+create index if not exists markdown_style_templates_user_updated_idx on public.markdown_style_templates(user_id, updated_at desc);
 
 create or replace function public.set_updated_at()
 returns trigger
@@ -80,11 +92,17 @@ create trigger themes_set_updated_at
 before update on public.themes
 for each row execute function public.set_updated_at();
 
+drop trigger if exists markdown_style_templates_set_updated_at on public.markdown_style_templates;
+create trigger markdown_style_templates_set_updated_at
+before update on public.markdown_style_templates
+for each row execute function public.set_updated_at();
+
 alter table public.articles enable row level security;
 alter table public.draft_snapshots enable row level security;
 alter table public.article_images enable row level security;
 alter table public.themes enable row level security;
 alter table public.audit_logs enable row level security;
+alter table public.markdown_style_templates enable row level security;
 
 create policy "Users can select own articles"
 on public.articles for select
@@ -154,8 +172,25 @@ create policy "Users can insert own audit logs"
 on public.audit_logs for insert
 with check (auth.uid() = user_id);
 
+create policy "Users can select own markdown style templates"
+on public.markdown_style_templates for select
+using (auth.uid() = user_id);
+
+create policy "Users can insert own markdown style templates"
+on public.markdown_style_templates for insert
+with check (auth.uid() = user_id);
+
+create policy "Users can update own markdown style templates"
+on public.markdown_style_templates for update
+using (auth.uid() = user_id)
+with check (auth.uid() = user_id);
+
 insert into storage.buckets (id, name, public)
 values ('article-images', 'article-images', true)
+on conflict (id) do nothing;
+
+insert into storage.buckets (id, name, public)
+values ('theme-fonts', 'theme-fonts', true)
 on conflict (id) do nothing;
 
 create policy "Users can upload own article images"
@@ -169,5 +204,19 @@ create policy "Users can read own article images"
 on storage.objects for select
 using (
   bucket_id = 'article-images'
+  and auth.uid()::text = (storage.foldername(name))[1]
+);
+
+create policy "Users can upload own theme fonts"
+on storage.objects for insert
+with check (
+  bucket_id = 'theme-fonts'
+  and auth.uid()::text = (storage.foldername(name))[1]
+);
+
+create policy "Users can read own theme fonts"
+on storage.objects for select
+using (
+  bucket_id = 'theme-fonts'
   and auth.uid()::text = (storage.foldername(name))[1]
 );
