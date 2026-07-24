@@ -93,14 +93,16 @@ export async function listSnapshots(articleId: string): Promise<DraftSnapshot[]>
   return data as DraftSnapshot[]
 }
 
-export async function getArticleStats(): Promise<Array<Pick<Article, 'id' | 'created_at' | 'updated_at' | 'status'>>> {
+export async function getArticleStats(): Promise<
+  Array<Pick<Article, 'id' | 'created_at' | 'updated_at' | 'status' | 'word_count' | 'image_count'>>
+> {
   const { data, error } = await supabase
     .from('articles')
-    .select('id, created_at, updated_at, status')
+    .select('id, created_at, updated_at, status, word_count, image_count')
     .order('created_at', { ascending: false })
 
   if (error) throw error
-  return data as Array<Pick<Article, 'id' | 'created_at' | 'updated_at' | 'status'>>
+  return data as Array<Pick<Article, 'id' | 'created_at' | 'updated_at' | 'status' | 'word_count' | 'image_count'>>
 }
 
 export async function createDraftSnapshot(article: Article): Promise<DraftSnapshot> {
