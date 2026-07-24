@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import DOMPurify from 'dompurify'
-import { Archive, Code2, Crosshair, Eye, ImagePlus, ListTree, Save } from 'lucide-vue-next'
+import { Archive, Code2, Crosshair, ImagePlus, ListTree, Save } from 'lucide-vue-next'
 import MarkdownIt from 'markdown-it'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -15,8 +15,6 @@ import {
   uploadArticleImage,
 } from '@/lib/articles'
 import type { Article } from '@/lib/types'
-
-type EditorMode = 'source' | 'preview'
 
 interface OutlineItem {
   id: string
@@ -38,23 +36,19 @@ const content = ref('')
 const status = ref('Loading...')
 const saving = ref(false)
 const uploading = ref(false)
-const mode = ref<EditorMode>('source')
+const sourceMode = ref(false)
 const outlineOpen = ref(false)
 const focusMode = ref(false)
 const typewriterMode = ref(false)
-const textareaRef = ref<HTMLTextAreaElement | null>(null)
+const sourceRef = ref<HTMLTextAreaElement | null>(null)
+const lineRefs = new Map<number, HTMLTextAreaElement>()
+const activeLine = ref(0)
 let saveTimer: number | undefined
 let snapshotTimer: number | undefined
 
+const lines = computed(() => content.value.split('\n'))
 const stats = computed(() => getContentStats(content.value))
 const canSave = computed(() => Boolean(article.value && !saving.value))
-const previewHtml = computed(() =>
-  DOMPurify.sanitize(markdown.render(content.value), {
-    ADD_TAGS: ['font'],
-    ADD_ATTR: ['class', 'style', 'target', 'color', 'face', 'align', 'width', 'height'],
-    ALLOW_DATA_ATTR: false,
-  }),
-)
 const outline = computed<OutlineItem[]>(() => {
   const rows = content.value.match(/^#{1,6}\s+.+$/gm) ?? []
   return rows.map((row, index) => {
@@ -127,41 +121,81 @@ async function uploadImage(event: Event) {
 
   uploading.value = true
   const image = await uploadArticleImage(article.value, file)
-  insertMarkdown(`![${image.alt_text}](${image.public_url})`)
+  insertLine(activeLine.value, `![${image.alt_text}](${image.public_url})`)
   uploading.value = false
   input.value = ''
 }
 
-async function insertMarkdown(markdownText: string) {
-  const textarea = textareaRef.value
-  const start = textarea?.selectionStart ?? content.value.length
-  const end = textarea?.selectionEnd ?? start
-  const prefix = content.value.slice(0, start)
-  const suffix = content.value.slice(end)
-  const needsLeadingBreak = prefix.length > 0 && !prefix.endsWith('\n\n')
-  const needsTrailingBreak = suffix.length > 0 && !suffix.startsWith('\n\n')
-  const insertion = `${needsLeadingBreak ? '\n\n' : ''}${markdownText}${needsTrailingBreak ? '\n\n' : ''}`
-  content.value = `${prefix}${insertion}${suffix}`
-  mode.value = 'source'
+function renderedLineHtml(line: string) {
+  if (!line.trim()) return '<p><br></p>'
+  return DOMPurify.sanitize(markdown.render(line), {
+    ADD_TAGS: ['font'],
+    ADD_ATTR: ['class', 'style', 'target', 'color', 'face', 'align', 'width', 'height'],
+    ALLOW_DATA_ATTR: false,
+  })
+}
+
+function setLineRef(index: number, element: HTMLTextAreaElement | null) {
+  if (element) lineRefs.set(index, element)
+  else lineRefs.delete(index)
+}
+
+async function activateLine(index: number) {
+  sourceMode.value = false
+  activeLine.value = index
   await nextTick()
-  textareaRef.value?.focus()
-  const cursor = start + insertion.length
-  textareaRef.value?.setSelectionRange(cursor, cursor)
+  const line = lineRefs.get(index)
+  line?.focus()
+  const end = line?.value.length ?? 0
+  line?.setSelectionRange(end, end)
+}
+
+function updateLine(index: number, value: string) {
+  const next = [...lines.value]
+  next[index] = value
+  content.value = next.join('\n')
+}
+
+async function insertLine(index: number, value: string) {
+  const next = [...lines.value]
+  const target = Math.min(Math.max(index + 1, 0), next.length)
+  next.splice(target, 0, value)
+  content.value = next.join('\n')
+  await activateLine(target)
+}
+
+async function handleLineKeydown(event: KeyboardEvent, index: number) {
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    const textarea = event.currentTarget as HTMLTextAreaElement
+    const start = textarea.selectionStart
+    const value = lines.value[index] ?? ''
+    updateLine(index, value.slice(0, start))
+    const nextLine = value.slice(start)
+    const next = [...lines.value]
+    next.splice(index + 1, 0, nextLine)
+    content.value = next.join('\n')
+    await activateLine(index + 1)
+  }
+
+  if (event.key === 'Backspace' && (lines.value[index] ?? '') === '' && index > 0) {
+    event.preventDefault()
+    const next = [...lines.value]
+    next.splice(index, 1)
+    content.value = next.join('\n')
+    await activateLine(index - 1)
+  }
+}
+
+async function enableSourceMode() {
+  sourceMode.value = !sourceMode.value
+  await nextTick()
+  if (sourceMode.value) sourceRef.value?.focus()
 }
 
 function scrollToHeading(item: OutlineItem) {
-  if (mode.value !== 'preview') {
-    const index = content.value.indexOf(item.text)
-    if (index >= 0) {
-      textareaRef.value?.focus()
-      textareaRef.value?.setSelectionRange(index, index + item.text.length)
-    }
-    return
-  }
-
-  const headings = document.querySelectorAll('.markdown-preview h1, .markdown-preview h2, .markdown-preview h3, .markdown-preview h4, .markdown-preview h5, .markdown-preview h6')
-  const target = Array.from(headings).find((node) => node.textContent?.trim() === item.text)
-  target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  const index = lines.value.findIndex((line) => line.includes(item.text))
+  if (index >= 0) void activateLine(index)
 }
 
 watch([title, content], () => {
@@ -192,17 +226,14 @@ onBeforeUnmount(() => {
           <div class="meta">
             <span>{{ stats.wordCount }} words</span>
             <span>{{ stats.imageCount }} images</span>
-            <span>{{ mode === 'source' ? 'Markdown' : 'Preview' }}</span>
+            <span>{{ sourceMode ? 'Source' : 'Live Markdown' }}</span>
             <span>{{ uploading ? 'Uploading image...' : status }}</span>
           </div>
         </header>
 
         <div class="toolbar" aria-label="Editor toolbar">
-          <button type="button" :class="{ active: mode === 'source' }" data-tip="Markdown source" title="Markdown source" @click="mode = 'source'">
+          <button type="button" :class="{ active: sourceMode }" data-tip="Source mode" title="Source mode" @click="enableSourceMode">
             <Code2 :size="18" />
-          </button>
-          <button type="button" :class="{ active: mode === 'preview' }" data-tip="Preview" title="Preview" @click="mode = 'preview'">
-            <Eye :size="18" />
           </button>
           <button type="button" :class="{ active: outlineOpen }" data-tip="Outline" title="Outline" @click="outlineOpen = !outlineOpen">
             <ListTree :size="18" />
@@ -223,15 +254,28 @@ onBeforeUnmount(() => {
 
         <div class="editor-card">
           <textarea
-            v-if="mode === 'source'"
-            ref="textareaRef"
+            v-if="sourceMode"
+            ref="sourceRef"
             v-model="content"
             aria-label="Markdown source editor"
-            class="markdown-source"
+            class="source-editor"
             spellcheck="true"
-            placeholder="Write Markdown here..."
           />
-          <article v-else class="markdown-preview" v-html="previewHtml"></article>
+          <div v-else class="live-editor" aria-label="Live Markdown editor">
+            <div v-for="(line, index) in lines" :key="index" class="line">
+              <textarea
+                v-if="activeLine === index"
+                :ref="(element) => setLineRef(index, element as HTMLTextAreaElement | null)"
+                :value="line"
+                class="line-source"
+                rows="1"
+                spellcheck="true"
+                @input="updateLine(index, ($event.target as HTMLTextAreaElement).value)"
+                @keydown="handleLineKeydown($event, index)"
+              />
+              <div v-else class="line-preview" @click="activateLine(index)" v-html="renderedLineHtml(line)"></div>
+            </div>
+          </div>
         </div>
       </main>
     </section>
@@ -415,6 +459,7 @@ onBeforeUnmount(() => {
 
 .editor-card {
   max-width: var(--reading-width);
+  min-height: 68vh;
   margin: 0 auto;
   overflow: hidden;
   border: 1px solid var(--border);
@@ -423,8 +468,8 @@ onBeforeUnmount(() => {
   box-shadow: var(--shadow);
 }
 
-.markdown-source,
-.markdown-preview {
+.source-editor,
+.live-editor {
   min-height: 68vh;
   width: 100%;
   border: 0;
@@ -437,49 +482,76 @@ onBeforeUnmount(() => {
   padding: 36px clamp(24px, 6vw, 64px);
 }
 
-.markdown-source {
+.source-editor {
   display: block;
   resize: vertical;
 }
 
-.markdown-preview {
+.line {
+  min-height: 1.75em;
+}
+
+.line-source {
+  display: block;
+  width: 100%;
+  min-height: 1.75em;
+  overflow: hidden;
+  border: 0;
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+  color: var(--text);
+  font: inherit;
+  line-height: inherit;
+  outline: 0;
+  padding: 0;
+  resize: none;
+}
+
+.line-preview {
+  min-height: 1.75em;
+  cursor: text;
   overflow-wrap: anywhere;
 }
 
-.markdown-preview :deep(h1),
-.markdown-preview :deep(h2),
-.markdown-preview :deep(h3) {
+.line-preview :deep(*) {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.line-preview :deep(h1),
+.line-preview :deep(h2),
+.line-preview :deep(h3) {
   letter-spacing: 0;
   line-height: 1.22;
 }
 
-.markdown-preview :deep(img) {
+.line-preview :deep(img) {
   display: block;
   max-width: 100%;
   height: auto;
   border-radius: 8px;
+  margin: 10px 0;
 }
 
-.markdown-preview :deep(pre) {
+.line-preview :deep(pre) {
   overflow-x: auto;
   border-radius: 8px;
   background: var(--surface-alt);
   padding: 14px;
 }
 
-.markdown-preview :deep(table) {
+.line-preview :deep(table) {
   width: 100%;
   border-collapse: collapse;
 }
 
-.markdown-preview :deep(th),
-.markdown-preview :deep(td) {
+.line-preview :deep(th),
+.line-preview :deep(td) {
   border: 1px solid var(--border);
   padding: 8px 10px;
 }
 
-.typewriter .markdown-source,
-.typewriter .markdown-preview {
+.typewriter .source-editor,
+.typewriter .live-editor {
   padding-top: 24vh;
 }
 
@@ -534,8 +606,8 @@ onBeforeUnmount(() => {
     box-shadow: none;
   }
 
-  .markdown-source,
-  .markdown-preview {
+  .source-editor,
+  .live-editor {
     min-height: 64vh;
     padding: 24px 18px;
   }

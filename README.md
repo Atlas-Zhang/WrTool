@@ -6,7 +6,8 @@ Private writing app built with Vue 3, TypeScript, Markdown, and Supabase.
 
 - GitHub and Google OAuth through Supabase Auth.
 - Private per-user articles with `draft` and `archived` states.
-- Lightweight Markdown source editor with a rendered preview mode.
+- Lightweight live Markdown editor where the active line stays editable and inactive lines render automatically.
+- Full source mode for inspecting or editing the raw Markdown document.
 - Outline, focus mode, typewriter mode, table/task/code/image toolbar support.
 - Safe HTML subset rendering for common inline tags and layout tags.
 - Debounced autosave targeting roughly one second of possible data loss.
