@@ -37,7 +37,8 @@ Build a private writing website deployed as a static Vue app on GitHub Pages, wi
 - Private authenticated notes/articles.
 - Every logged-in user can read and write only their own content.
 - Article states: `draft` and `archived`.
-- Article list, archive list, live Markdown editor, outline, focus/typewriter modes, Markdown source mode, daily/monthly/yearly statistics, year-filtered heatmap, and theme settings.
+- Article list, archive list, image gallery, live Markdown editor, outline, focus/typewriter modes, Markdown source mode, daily/monthly/yearly statistics, year-filtered heatmap, and theme settings.
+- Image insertion supports local files, camera capture, gallery reuse, and clipboard paste uploads.
 - Automatic debounced draft persistence with low-frequency background snapshots.
 - Active edits are buffered immediately in `localStorage`; remote autosave must not overwrite local title/content while the user is still typing.
 

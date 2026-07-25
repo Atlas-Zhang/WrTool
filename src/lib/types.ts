@@ -8,6 +8,7 @@ export type AuditAction =
   | 'article_restored'
   | 'draft_snapshotted'
   | 'image_uploaded'
+  | 'image_deleted'
   | 'theme_updated'
   | 'markdown_template_saved'
   | 'font_uploaded'
@@ -38,12 +39,23 @@ export interface DraftSnapshot {
 
 export interface ArticleImage {
   id: string
-  article_id: string
+  article_id: string | null
   user_id: string
   storage_path: string
   public_url: string
   alt_text: string
   created_at: string
+}
+
+export interface ArticleImageLink {
+  image_id: string
+  article_id: string
+  user_id: string
+  created_at: string
+}
+
+export interface GalleryImage extends ArticleImage {
+  articles: Array<Pick<Article, 'id' | 'title' | 'updated_at'>>
 }
 
 export interface ThemeSettings {
@@ -99,6 +111,11 @@ export interface Database {
       article_images: {
         Row: ArticleImage
         Insert: Omit<ArticleImage, 'id' | 'created_at'> & { id?: string; created_at?: string }
+        Update: never
+      }
+      article_image_links: {
+        Row: ArticleImageLink
+        Insert: Omit<ArticleImageLink, 'created_at'> & { created_at?: string }
         Update: never
       }
       themes: {

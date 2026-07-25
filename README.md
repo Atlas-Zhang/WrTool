@@ -15,7 +15,8 @@ Private writing app built with Vue 3, TypeScript, Markdown, and Supabase.
 - Markdown CSS editor includes line numbers, basic syntax highlighting, and one-click formatting.
 - Debounced autosave targeting roughly one second of possible data loss.
 - Local draft buffering in `localStorage` plus debounced remote saves to avoid losing active edits during network latency.
-- Image uploads through Supabase Storage.
+- Image uploads through Supabase Storage with local file, camera capture, gallery reuse, and clipboard paste flows.
+- Gallery view for browsing historical uploads, filtering by month, previewing links to articles, and deleting unlinked images.
 - Live word and image counts in the editor.
 - Daily, monthly, and yearly writing statistics with a GitHub-style activity heatmap and year switching.
 - Per-user theme settings.
@@ -25,7 +26,7 @@ Private writing app built with Vue 3, TypeScript, Markdown, and Supabase.
 
 1. Create a Supabase project.
 2. Enable GitHub and Google OAuth providers in Supabase Auth.
-3. Run the SQL migrations in `supabase/migrations`. For an existing database that already ran earlier migrations, also run `0002_markdown_editor_and_images.sql`, `0003_markdown_custom_css.sql`, and `0004_markdown_style_templates_and_fonts.sql`.
+3. Run the SQL migrations in `supabase/migrations`. For an existing database that already ran earlier migrations, also run `0002_markdown_editor_and_images.sql`, `0003_markdown_custom_css.sql`, `0004_markdown_style_templates_and_fonts.sql`, and `0005_gallery_image_links.sql`.
 4. Copy `.env.example` to `.env` and fill:
 
 ```bash
@@ -58,6 +59,14 @@ The migrations create public `article-images` and `theme-fonts` buckets with obj
 ```text
 {user_id}/{article_id}/{uuid}.{extension}
 ```
+
+Standalone gallery uploads are stored as:
+
+```text
+{user_id}/gallery/{uuid}.{extension}
+```
+
+Image metadata lives in `article_images`; article usage is tracked in `article_image_links` so one uploaded image can be reused by multiple articles.
 
 Uploaded font paths are stored as:
 

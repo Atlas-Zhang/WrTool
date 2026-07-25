@@ -1,4 +1,4 @@
-import type { Article, ArticleImage, ArticleStatus, DraftSnapshot, Json } from './types'
+import type { Article, ArticleImage, ArticleStatus, DraftSnapshot, GalleryImage, Json } from './types'
 import { supabase } from './supabase'
 
 export const emptyDoc = ''
@@ -124,8 +124,20 @@ export async function createDraftSnapshot(article: Article): Promise<DraftSnapsh
 }
 
 export async function uploadArticleImage(article: Article, file: File): Promise<ArticleImage> {
+  const image = await uploadGalleryImage(file, article.user_id, article.id)
+  await linkImageToArticle(image.id, article.id)
+  return image
+}
+
+export async function uploadStandaloneImage(file: File, userId: string): Promise<ArticleImage> {
+  return uploadGalleryImage(file, userId)
+}
+
+async function uploadGalleryImage(file: File, userId: string, articleId?: string): Promise<ArticleImage> {
   const extension = file.name.split('.').pop()?.toLowerCase() || 'bin'
-  const path = `${article.user_id}/${article.id}/${crypto.randomUUID()}.${extension}`
+  const path = articleId
+    ? `${userId}/${articleId}/${crypto.randomUUID()}.${extension}`
+    : `${userId}/gallery/${crypto.randomUUID()}.${extension}`
   const { error: uploadError } = await supabase.storage.from('article-images').upload(path, file, {
     cacheControl: '31536000',
     upsert: false,
@@ -136,8 +148,8 @@ export async function uploadArticleImage(article: Article, file: File): Promise<
   const { data, error } = await supabase
     .from('article_images')
     .insert({
-      article_id: article.id,
-      user_id: article.user_id,
+      article_id: articleId ?? null,
+      user_id: userId,
       storage_path: path,
       public_url: publicData.publicUrl,
       alt_text: file.name.replace(/\.[^.]+$/, ''),
@@ -145,8 +157,65 @@ export async function uploadArticleImage(article: Article, file: File): Promise<
     .select('*')
     .single()
   if (error) throw error
-  await writeAudit('image_uploaded', 'article', article.id, { storage_path: path })
+  await writeAudit('image_uploaded', articleId ? 'article' : 'gallery_image', articleId ?? data.id, { storage_path: path })
   return data as ArticleImage
+}
+
+export async function linkImageToArticle(imageId: string, articleId: string) {
+  const { data: authData, error: authError } = await supabase.auth.getUser()
+  if (authError || !authData.user) throw authError ?? new Error('Missing authenticated user')
+
+  const { error } = await supabase.from('article_image_links').upsert(
+    {
+      image_id: imageId,
+      article_id: articleId,
+      user_id: authData.user.id,
+    },
+    { onConflict: 'image_id,article_id' },
+  )
+  if (error) throw error
+}
+
+export async function listGalleryImages(): Promise<GalleryImage[]> {
+  const { data: images, error: imageError } = await supabase
+    .from('article_images')
+    .select('*')
+    .order('created_at', { ascending: false })
+
+  if (imageError) throw imageError
+  if (!images?.length) return []
+
+  const imageIds = images.map((image) => image.id)
+  const { data: links, error: linkError } = await supabase
+    .from('article_image_links')
+    .select('image_id, articles(id, title, updated_at)')
+    .in('image_id', imageIds)
+
+  if (linkError) throw linkError
+
+  const articlesByImage = new Map<string, GalleryImage['articles']>()
+  for (const link of links ?? []) {
+    const article = Array.isArray(link.articles) ? link.articles[0] : link.articles
+    if (!article) continue
+    const rows = articlesByImage.get(link.image_id) ?? []
+    rows.push(article as GalleryImage['articles'][number])
+    articlesByImage.set(link.image_id, rows)
+  }
+
+  return images.map((image) => ({
+    ...(image as ArticleImage),
+    articles: articlesByImage.get(image.id) ?? [],
+  }))
+}
+
+export async function deleteUnlinkedImage(image: GalleryImage) {
+  if (image.articles.length > 0) throw new Error('Only unlinked images can be deleted.')
+  const { error: objectError } = await supabase.storage.from('article-images').remove([image.storage_path])
+  if (objectError) throw objectError
+
+  const { error } = await supabase.from('article_images').delete().eq('id', image.id)
+  if (error) throw error
+  await writeAudit('image_deleted', 'gallery_image', image.id, { storage_path: image.storage_path })
 }
 
 export function getContentStats(content: string) {
@@ -169,6 +238,7 @@ export async function writeAudit(
     | 'article_restored'
     | 'draft_snapshotted'
     | 'image_uploaded'
+    | 'image_deleted'
     | 'theme_updated'
     | 'markdown_template_saved'
     | 'font_uploaded'

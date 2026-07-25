@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import DOMPurify from 'dompurify'
-import { Archive, Code2, Crosshair, ImagePlus, ListTree, Save } from 'lucide-vue-next'
+import { Archive, Camera, Code2, Crosshair, Images, ImagePlus, ListTree, Save } from 'lucide-vue-next'
 import MarkdownIt from 'markdown-it'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -11,10 +11,12 @@ import {
   createDraftSnapshot,
   getArticle,
   getContentStats,
+  linkImageToArticle,
+  listGalleryImages,
   saveArticle,
   uploadArticleImage,
 } from '@/lib/articles'
-import type { Article } from '@/lib/types'
+import type { Article, GalleryImage } from '@/lib/types'
 
 interface OutlineItem {
   id: string
@@ -47,6 +49,8 @@ const sourceMode = ref(false)
 const outlineOpen = ref(false)
 const focusMode = ref(false)
 const typewriterMode = ref(false)
+const galleryOpen = ref(false)
+const galleryImages = ref<GalleryImage[]>([])
 const sourceRef = ref<HTMLTextAreaElement | null>(null)
 const lineRefs = new Map<number, HTMLTextAreaElement>()
 const activeLine = ref(0)
@@ -146,13 +150,58 @@ async function archiveCurrent() {
 async function uploadImage(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
-  if (!file || !article.value) return
+  if (!file) return
+  await uploadImageFile(file)
+  input.value = ''
+}
 
+async function uploadImageFile(file: File) {
+  if (!article.value) return
   uploading.value = true
   const image = await uploadArticleImage(article.value, file)
-  insertLine(activeLine.value, `![${image.alt_text}](${image.public_url})`)
+  await insertImageMarkdown(image.alt_text, image.public_url)
   uploading.value = false
-  input.value = ''
+}
+
+async function handlePaste(event: ClipboardEvent) {
+  const imageFile = [...(event.clipboardData?.files ?? [])].find((file) => file.type.startsWith('image/'))
+  if (!imageFile) return
+  event.preventDefault()
+  await uploadImageFile(imageFile)
+}
+
+async function openGallery() {
+  galleryOpen.value = true
+  galleryImages.value = await listGalleryImages()
+}
+
+async function insertGalleryImage(image: GalleryImage) {
+  if (!article.value) return
+  uploading.value = true
+  await linkImageToArticle(image.id, article.value.id)
+  await insertImageMarkdown(image.alt_text, image.public_url)
+  galleryOpen.value = false
+  uploading.value = false
+}
+
+async function insertImageMarkdown(altText: string, publicUrl: string) {
+  const snippet = `![${altText}](${publicUrl})`
+  if (sourceMode.value) {
+    const textarea = sourceRef.value
+    if (!textarea) {
+      content.value = `${content.value}\n${snippet}`.trim()
+      return
+    }
+    const start = textarea.selectionStart
+    const end = textarea.selectionEnd
+    content.value = `${content.value.slice(0, start)}${snippet}${content.value.slice(end)}`
+    await nextTick()
+    textarea.focus()
+    textarea.setSelectionRange(start + snippet.length, start + snippet.length)
+    return
+  }
+
+  await insertLine(activeLine.value, snippet)
 }
 
 function renderedLineHtml(line: string) {
@@ -339,6 +388,13 @@ function writeLocalDraft(articleId: string, updatedAt = Date.now()) {
             <ImagePlus :size="18" />
             <input type="file" accept="image/*" :disabled="uploading || !article" @change="uploadImage" />
           </label>
+          <label class="icon-button" data-tip="Camera" title="Camera">
+            <Camera :size="18" />
+            <input type="file" accept="image/*" capture="environment" :disabled="uploading || !article" @change="uploadImage" />
+          </label>
+          <button type="button" data-tip="Choose from gallery" title="Choose from gallery" :disabled="uploading || !article" @click="openGallery">
+            <Images :size="18" />
+          </button>
           <button type="button" data-tip="Save now" title="Save now" :disabled="!canSave" @click="persist"><Save :size="18" /></button>
           <button type="button" data-tip="Archive" title="Archive" :disabled="!article" @click="archiveCurrent"><Archive :size="18" /></button>
         </div>
@@ -351,6 +407,7 @@ function writeLocalDraft(articleId: string, updatedAt = Date.now()) {
             aria-label="Markdown source editor"
             class="source-editor"
             spellcheck="true"
+            @paste="handlePaste"
           />
           <div v-else class="live-editor" aria-label="Live Markdown editor">
             <div v-for="(line, index) in lines" :key="index" class="line">
@@ -363,6 +420,7 @@ function writeLocalDraft(articleId: string, updatedAt = Date.now()) {
                 spellcheck="true"
                 @input="updateLine(index, ($event.target as HTMLTextAreaElement).value)"
                 @keydown="handleLineKeydown($event, index)"
+                @paste="handlePaste"
               />
               <div v-else class="line-preview" @click="activateLine(index)" v-html="renderedLineHtml(line)"></div>
             </div>
@@ -370,6 +428,22 @@ function writeLocalDraft(articleId: string, updatedAt = Date.now()) {
         </div>
       </main>
     </section>
+
+    <div v-if="galleryOpen" class="gallery-modal" @click.self="galleryOpen = false">
+      <article>
+        <header>
+          <h2>Choose image</h2>
+          <button type="button" @click="galleryOpen = false">Close</button>
+        </header>
+        <div class="gallery-grid">
+          <button v-for="image in galleryImages" :key="image.id" type="button" @click="insertGalleryImage(image)">
+            <img :src="image.public_url" :alt="image.alt_text" loading="lazy" />
+            <span>{{ new Date(image.created_at).toLocaleDateString() }}</span>
+          </button>
+        </div>
+        <p v-if="!galleryImages.length">No images yet.</p>
+      </article>
+    </div>
   </AppShell>
 </template>
 
@@ -639,6 +713,66 @@ function writeLocalDraft(articleId: string, updatedAt = Date.now()) {
 .line-preview :deep(td) {
   border: 1px solid var(--border);
   padding: 8px 10px;
+}
+
+.gallery-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 42%);
+  padding: 24px;
+}
+
+.gallery-modal article {
+  width: min(920px, 100%);
+  max-height: min(760px, 88vh);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 18px;
+}
+
+.gallery-modal header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.gallery-modal h2,
+.gallery-modal p {
+  margin: 0;
+}
+
+.gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 10px;
+}
+
+.gallery-grid button {
+  overflow: hidden;
+  border-radius: 8px;
+  padding: 0;
+  text-align: left;
+}
+
+.gallery-grid img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+}
+
+.gallery-grid span {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 7px 8px;
 }
 
 .typewriter .source-editor,

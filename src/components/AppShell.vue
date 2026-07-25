@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Archive, BarChart3, FileText, LogOut, Palette } from 'lucide-vue-next'
+import { Archive, BarChart3, FileImage, FileText, LogOut, Palette } from 'lucide-vue-next'
 
 import { signOut, user } from '@/lib/auth'
 </script>
@@ -14,6 +14,7 @@ import { signOut, user } from '@/lib/auth'
       <nav class="nav">
         <RouterLink title="Articles" to="/"><FileText :size="19" /><span>Articles</span></RouterLink>
         <RouterLink title="Archive" to="/archive"><Archive :size="19" /><span>Archive</span></RouterLink>
+        <RouterLink title="Gallery" to="/gallery"><FileImage :size="19" /><span>Gallery</span></RouterLink>
         <RouterLink title="Stats" to="/stats"><BarChart3 :size="19" /><span>Stats</span></RouterLink>
         <RouterLink title="Theme" to="/settings/theme"><Palette :size="19" /><span>Theme</span></RouterLink>
       </nav>
@@ -185,7 +186,7 @@ import { signOut, user } from '@/lib/auth'
     bottom: 12px;
     left: 12px;
     z-index: 30;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 6px;
     border: 1px solid var(--border);
     border-radius: 10px;
