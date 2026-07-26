@@ -45,6 +45,12 @@ export async function createFolder(userId: string, name: string, parentId: strin
   return data as DraftFolder
 }
 
+export async function deleteFolder(folderId: string) {
+  const { error } = await supabase.from('draft_folders').delete().eq('id', folderId)
+  if (error) throw error
+  await writeAudit('folder_deleted', 'draft_folder', folderId)
+}
+
 export async function moveArticleToFolder(articleId: string, folderId: string | null): Promise<Article> {
   const { data, error } = await supabase
     .from('articles')
@@ -339,6 +345,7 @@ export async function writeAudit(
     | 'draft_snapshotted'
     | 'image_uploaded'
     | 'image_deleted'
+    | 'folder_deleted'
     | 'theme_updated'
     | 'markdown_template_saved'
     | 'font_uploaded'

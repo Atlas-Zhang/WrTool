@@ -10,6 +10,7 @@ export type AuditAction =
   | 'draft_snapshotted'
   | 'image_uploaded'
   | 'image_deleted'
+  | 'folder_deleted'
   | 'theme_updated'
   | 'markdown_template_saved'
   | 'font_uploaded'

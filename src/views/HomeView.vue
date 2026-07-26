@@ -4,12 +4,32 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import AppShell from '@/components/AppShell.vue'
-import { createArticle, createFolder, deleteDraftArticle, listArticles, listFolders, moveArticleToFolder } from '@/lib/articles'
+import {
+  createArticle,
+  createFolder,
+  deleteDraftArticle,
+  deleteFolder,
+  listArticles,
+  listFolders,
+  moveArticleToFolder,
+} from '@/lib/articles'
 import { user } from '@/lib/auth'
 import type { Article, DraftFolder } from '@/lib/types'
 
-interface FolderRow {
-  folder: DraftFolder
+type TreeRow =
+  | {
+      type: 'folder'
+      folder: DraftFolder
+      depth: number
+    }
+  | {
+      type: 'article'
+      article: Article
+      depth: number
+    }
+
+interface FolderArticleRow {
+  type: 'folder' | 'article'
   depth: number
 }
 
@@ -20,6 +40,7 @@ const loading = ref(true)
 const creating = ref(false)
 const folderName = ref('')
 const deletingId = ref('')
+const deletingFolderId = ref('')
 const selectedFolder = ref<string | null>(null)
 const query = ref('')
 const expanded = ref<Set<string>>(new Set())
@@ -34,7 +55,7 @@ const visibleArticles = computed(() => {
     return inFolder && matches
   })
 })
-const folderRows = computed(() => flattenFolders(null, 0))
+const treeRows = computed(() => flattenTree(null, 0))
 
 async function load() {
   loading.value = true
@@ -61,6 +82,24 @@ async function addFolder() {
   await load()
 }
 
+async function removeFolder(folder: DraftFolder) {
+  if (deletingFolderId.value) return
+  const childCount = folders.value.filter((item) => item.parent_id === folder.id).length
+  const articleCount = folderArticleCount(folder.id)
+  const confirmed = window.confirm(
+    `Delete folder "${folder.name}"? ${articleCount} draft(s) will move to All drafts.${childCount ? ` ${childCount} child folder(s) will also be deleted.` : ''}`,
+  )
+  if (!confirmed) return
+  deletingFolderId.value = folder.id
+  try {
+    await deleteFolder(folder.id)
+    if (selectedFolder.value === folder.id || isDescendantFolder(selectedFolder.value, folder.id)) selectedFolder.value = null
+    await load()
+  } finally {
+    deletingFolderId.value = ''
+  }
+}
+
 async function move(article: Article, folderId: string | null) {
   await moveArticleToFolder(article.id, folderId)
   await load()
@@ -71,27 +110,45 @@ async function remove(article: Article) {
   const confirmed = window.confirm(`Delete draft "${article.title || 'Untitled'}"?`)
   if (!confirmed) return
   deletingId.value = article.id
-  await deleteDraftArticle(article.id)
-  deletingId.value = ''
-  await load()
+  try {
+    await deleteDraftArticle(article.id)
+    await load()
+  } finally {
+    deletingId.value = ''
+  }
 }
 
-function flattenFolders(parentId: string | null, depth: number): FolderRow[] {
-  return folders.value
+function flattenTree(parentId: string | null, depth: number): TreeRow[] {
+  const folderRows = folders.value
     .filter((folder) => folder.parent_id === parentId)
     .sort((a, b) => a.name.localeCompare(b.name))
-    .flatMap((folder) => {
-      const row = { folder, depth }
-      return expanded.value.has(folder.id) ? [row, ...flattenFolders(folder.id, depth + 1)] : [row]
+    .flatMap<TreeRow>((folder) => {
+      const row: TreeRow = { type: 'folder', folder, depth }
+      return expanded.value.has(folder.id) ? [row, ...flattenTree(folder.id, depth + 1)] : [row]
     })
+  const articleRows = articles.value
+    .filter((article) => article.folder_id === parentId)
+    .sort((a, b) => a.title.localeCompare(b.title))
+    .map<TreeRow>((article) => ({ type: 'article', article, depth }))
+  return [...folderRows, ...articleRows]
 }
 
 function folderArticleCount(folderId: string) {
   return articles.value.filter((article) => article.folder_id === folderId).length
 }
 
+function isDescendantFolder(folderId: string | null, parentId: string) {
+  if (!folderId) return false
+  let current = folders.value.find((folder) => folder.id === folderId)
+  while (current) {
+    if (current.parent_id === parentId) return true
+    current = folders.value.find((folder) => folder.id === current?.parent_id)
+  }
+  return false
+}
+
 function hasChildren(folderId: string) {
-  return folders.value.some((folder) => folder.parent_id === folderId)
+  return folders.value.some((folder) => folder.parent_id === folderId) || articles.value.some((article) => article.folder_id === folderId)
 }
 
 function toggleFolder(folderId: string) {
@@ -104,6 +161,10 @@ function toggleFolder(folderId: string) {
 function dragArticle(event: DragEvent, article: Article) {
   event.dataTransfer?.setData('text/plain', article.id)
   event.dataTransfer?.setData('application/x-wrtool-article', article.id)
+}
+
+function rowDepth(row: FolderArticleRow) {
+  return `${10 + row.depth * 18}px`
 }
 
 async function dropArticle(event: DragEvent, folderId: string | null) {
@@ -138,41 +199,64 @@ onMounted(load)
           <button type="submit" title="Create folder"><Plus :size="16" /></button>
         </form>
         <nav class="tree" aria-label="Draft folders">
-          <button
-            type="button"
-            class="tree-row"
+          <div
+            class="tree-row folder-row"
             :class="{ active: selectedFolder === null }"
-            @click="selectedFolder = null"
             @dragover.prevent
             @drop.prevent="dropArticle($event, null)"
           >
-            <FileText :size="17" />
-            <span>All drafts</span>
-            <small>{{ articles.length }}</small>
-          </button>
-          <button
-            v-for="row in folderRows"
-            :key="row.folder.id"
-            type="button"
-            class="tree-row"
-            :class="{ active: selectedFolder === row.folder.id }"
-            :style="{ paddingLeft: `${10 + row.depth * 18}px` }"
-            @click="selectedFolder = row.folder.id"
-            @dragover.prevent
-            @drop.prevent="dropArticle($event, row.folder.id)"
-          >
-            <ChevronRight
-              v-if="hasChildren(row.folder.id)"
-              :size="15"
-              class="chevron"
-              :class="{ open: expanded.has(row.folder.id) }"
-              @click.stop="toggleFolder(row.folder.id)"
-            />
-            <span v-else class="chevron-space"></span>
-            <Folder :size="17" />
-            <span>{{ row.folder.name }}</span>
-            <small>{{ folderArticleCount(row.folder.id) }}</small>
-          </button>
+            <button type="button" class="tree-main" @click="selectedFolder = null">
+              <FileText :size="17" />
+              <span>All drafts</span>
+              <small>{{ articles.length }}</small>
+            </button>
+          </div>
+          <template v-for="row in treeRows" :key="row.type === 'folder' ? row.folder.id : row.article.id">
+            <div
+              v-if="row.type === 'folder'"
+              class="tree-row folder-row"
+              :class="{ active: selectedFolder === row.folder.id }"
+              :style="{ paddingLeft: rowDepth(row) }"
+              @dragover.prevent
+              @drop.prevent="dropArticle($event, row.folder.id)"
+            >
+              <button
+                v-if="hasChildren(row.folder.id)"
+                type="button"
+                class="chevron-button"
+                :title="expanded.has(row.folder.id) ? 'Collapse folder' : 'Expand folder'"
+                @click.stop="toggleFolder(row.folder.id)"
+              >
+                <ChevronRight :size="15" class="chevron" :class="{ open: expanded.has(row.folder.id) }" />
+              </button>
+              <span v-else class="chevron-space"></span>
+              <button type="button" class="tree-main" @click="selectedFolder = row.folder.id">
+                <Folder :size="17" />
+                <span>{{ row.folder.name }}</span>
+                <small>{{ folderArticleCount(row.folder.id) }}</small>
+              </button>
+              <button
+                type="button"
+                class="tree-action"
+                title="Delete folder"
+                :disabled="deletingFolderId === row.folder.id"
+                @click.stop="removeFolder(row.folder)"
+              >
+                <Trash2 :size="15" />
+              </button>
+            </div>
+            <RouterLink
+              v-else
+              class="tree-row article-leaf"
+              :style="{ paddingLeft: rowDepth({ ...row, depth: row.depth + 1 }) }"
+              :to="`/articles/${row.article.id}`"
+              draggable="true"
+              @dragstart="dragArticle($event, row.article)"
+            >
+              <FileText :size="15" />
+              <span>{{ row.article.title || 'Untitled' }}</span>
+            </RouterLink>
+          </template>
         </nav>
       </aside>
 
@@ -210,6 +294,7 @@ onMounted(load)
   display: grid;
   grid-template-columns: 280px minmax(0, 1fr);
   gap: 22px;
+  min-width: 0;
 }
 
 .explorer,
@@ -225,13 +310,13 @@ onMounted(load)
   top: 24px;
   align-self: start;
   padding: 14px;
+  min-width: 0;
 }
 
 .explorer header,
 .toolbar,
 .row,
-.row-actions,
-.tree-row {
+.row-actions {
   display: flex;
   align-items: center;
 }
@@ -304,35 +389,90 @@ small {
   display: grid;
   gap: 3px;
   margin-top: 14px;
+  min-width: 0;
+  max-height: min(52vh, 520px);
+  overflow: auto;
 }
 
 .tree-row {
+  display: flex;
+  align-items: center;
   width: 100%;
   min-height: 34px;
   justify-content: start;
-  gap: 7px;
   border: 0;
   background: transparent;
   color: var(--muted);
-  padding: 6px 8px;
+  padding: 2px 4px;
   text-align: left;
+  text-decoration: none;
+  border-radius: 6px;
+  min-width: 0;
 }
 
-.tree-row.active,
-.tree-row:hover {
+.folder-row.active,
+.tree-row:hover,
+.article-leaf.router-link-active {
   background: var(--surface-alt);
   color: var(--text);
 }
 
-.tree-row span:nth-last-child(2) {
+.tree-main,
+.article-leaf {
+  min-width: 0;
+}
+
+.tree-main {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  gap: 7px;
+  min-height: 30px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 4px;
+  text-align: left;
+}
+
+.tree-main span,
+.article-leaf span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.tree-row small {
+.tree-main small {
   margin-left: auto;
+}
+
+.chevron-button,
+.tree-action {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+}
+
+.tree-action {
+  opacity: 0;
+}
+
+.tree-row:hover .tree-action,
+.tree-action:focus-visible {
+  opacity: 1;
+}
+
+.article-leaf {
+  gap: 7px;
+  padding-top: 7px;
+  padding-bottom: 7px;
 }
 
 .chevron {
@@ -349,6 +489,7 @@ small {
 
 .toolbar {
   margin-bottom: 22px;
+  min-width: 0;
 }
 
 .toolbar button,
@@ -373,6 +514,7 @@ small {
 .row {
   justify-content: space-between;
   gap: 16px;
+  min-width: 0;
 }
 
 .row a {
@@ -409,6 +551,7 @@ small {
 @media (max-width: 860px) {
   .page {
     grid-template-columns: 1fr;
+    gap: 18px;
   }
 
   .explorer {
@@ -416,15 +559,9 @@ small {
   }
 
   .tree {
-    display: flex;
-    overflow-x: auto;
-    padding-bottom: 3px;
-  }
-
-  .tree-row {
-    width: auto;
-    min-width: max-content;
-    flex: 0 0 auto;
+    max-height: 300px;
+    overflow-y: auto;
+    overflow-x: hidden;
   }
 }
 
@@ -454,6 +591,10 @@ small {
   .row {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .toolbar button {
+    justify-content: center;
   }
 
   .row-actions {
