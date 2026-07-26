@@ -1,9 +1,19 @@
 <script setup lang="ts">
 import { ChevronRight, Edit3, FileText, Folder, FolderPlus, RotateCcw, Search, Trash2 } from 'lucide-vue-next'
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 
 import AppShell from '@/components/AppShell.vue'
-import { createFolder, deleteFolder, listArticles, listFolders, moveArticleToFolder, restoreArticle } from '@/lib/articles'
+import {
+  createFolder,
+  deleteFolder,
+  listArticles,
+  listFolders,
+  moveArticleToFolder,
+  renameArticleTitle,
+  restoreArticle,
+  updateFolderName,
+} from '@/lib/articles'
 import { user } from '@/lib/auth'
 import type { Article, DraftFolder } from '@/lib/types'
 
@@ -24,6 +34,7 @@ interface FolderArticleRow {
   depth: number
 }
 
+const router = useRouter()
 const articles = ref<Article[]>([])
 const folders = ref<DraftFolder[]>([])
 const loading = ref(true)
@@ -32,6 +43,7 @@ const query = ref('')
 const folderName = ref('')
 const expanded = ref<Set<string>>(new Set())
 const deletingFolderId = ref('')
+const renamingId = ref('')
 
 const currentFolder = computed(() => folders.value.find((folder) => folder.id === selectedFolder.value) ?? null)
 const currentFolderName = computed(() => currentFolder.value?.name ?? 'Archive')
@@ -82,6 +94,32 @@ async function removeFolder(folder: DraftFolder) {
     await load()
   } finally {
     deletingFolderId.value = ''
+  }
+}
+
+async function renameFolder(folder: DraftFolder) {
+  if (renamingId.value) return
+  const nextName = window.prompt('Rename folder', folder.name)?.trim()
+  if (!nextName || nextName === folder.name) return
+  renamingId.value = folder.id
+  try {
+    await updateFolderName(folder.id, nextName)
+    await load()
+  } finally {
+    renamingId.value = ''
+  }
+}
+
+async function renameArticle(article: Article) {
+  if (renamingId.value) return
+  const nextTitle = window.prompt('Rename archived article', article.title || 'Untitled')?.trim()
+  if (!nextTitle || nextTitle === article.title) return
+  renamingId.value = article.id
+  try {
+    await renameArticleTitle(article.id, nextTitle)
+    await load()
+  } finally {
+    renamingId.value = ''
   }
 }
 
@@ -209,6 +247,15 @@ onMounted(load)
               <button
                 type="button"
                 class="tree-action"
+                title="Rename folder"
+                :disabled="renamingId === row.folder.id"
+                @click.stop="renameFolder(row.folder)"
+              >
+                <Edit3 :size="15" />
+              </button>
+              <button
+                type="button"
+                class="tree-action"
                 title="Delete folder"
                 :disabled="deletingFolderId === row.folder.id"
                 @click.stop="removeFolder(row.folder)"
@@ -216,17 +263,27 @@ onMounted(load)
                 <Trash2 :size="15" />
               </button>
             </div>
-            <RouterLink
+            <div
               v-else
               class="tree-row article-leaf"
               :style="{ paddingLeft: rowDepth({ ...row, depth: row.depth + 1 }) }"
-              :to="`/articles/${row.article.id}`"
               draggable="true"
               @dragstart="dragArticle($event, row.article)"
             >
-              <FileText :size="15" />
-              <span>{{ row.article.title || 'Untitled' }}</span>
-            </RouterLink>
+              <button type="button" class="tree-main" @click="router.push(`/articles/${row.article.id}`)">
+                <FileText :size="15" />
+                <span>{{ row.article.title || 'Untitled' }}</span>
+              </button>
+              <button
+                type="button"
+                class="tree-action"
+                title="Rename archived article"
+                :disabled="renamingId === row.article.id"
+                @click.stop="renameArticle(row.article)"
+              >
+                <Edit3 :size="15" />
+              </button>
+            </div>
           </template>
         </nav>
       </aside>
@@ -519,6 +576,10 @@ small {
     max-height: 300px;
     overflow-y: auto;
     overflow-x: hidden;
+  }
+
+  .tree-action {
+    opacity: 1;
   }
 }
 

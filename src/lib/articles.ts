@@ -51,6 +51,19 @@ export async function deleteFolder(folderId: string) {
   await writeAudit('folder_deleted', 'draft_folder', folderId)
 }
 
+export async function updateFolderName(folderId: string, name: string): Promise<DraftFolder> {
+  const { data, error } = await supabase
+    .from('draft_folders')
+    .update({ name: name.trim() || 'Untitled folder', updated_at: new Date().toISOString() })
+    .eq('id', folderId)
+    .select('*')
+    .single()
+
+  if (error) throw error
+  await writeAudit('folder_renamed', 'draft_folder', folderId)
+  return data as DraftFolder
+}
+
 export async function moveArticleToFolder(articleId: string, folderId: string | null): Promise<Article> {
   const { data, error } = await supabase
     .from('articles')
@@ -123,6 +136,19 @@ export async function saveArticle(article: Pick<Article, 'id' | 'title' | 'conte
     })
   }
   await writeAudit('article_updated', 'article', data.id)
+  return data as Article
+}
+
+export async function renameArticleTitle(articleId: string, title: string): Promise<Article> {
+  const { data, error } = await supabase
+    .from('articles')
+    .update({ title: title.trim() || 'Untitled', updated_at: new Date().toISOString() })
+    .eq('id', articleId)
+    .select('*')
+    .single()
+
+  if (error) throw error
+  await writeAudit('article_updated', 'article', articleId, { field: 'title' })
   return data as Article
 }
 
@@ -346,6 +372,7 @@ export async function writeAudit(
     | 'image_uploaded'
     | 'image_deleted'
     | 'folder_deleted'
+    | 'folder_renamed'
     | 'theme_updated'
     | 'markdown_template_saved'
     | 'font_uploaded'

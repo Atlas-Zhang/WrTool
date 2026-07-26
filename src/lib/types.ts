@@ -11,6 +11,7 @@ export type AuditAction =
   | 'image_uploaded'
   | 'image_deleted'
   | 'folder_deleted'
+  | 'folder_renamed'
   | 'theme_updated'
   | 'markdown_template_saved'
   | 'font_uploaded'
