@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ChevronRight, Edit3, FileText, Folder, FolderPlus, Plus, Search, Trash2 } from 'lucide-vue-next'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import AppShell from '@/components/AppShell.vue'
@@ -57,8 +57,6 @@ const renamingId = ref('')
 const editingItem = ref<{ type: 'folder' | 'article'; id: string } | null>(null)
 const editingName = ref('')
 const pendingDelete = ref<PendingDelete | null>(null)
-const pointerDrag = ref<{ articleId: string; startX: number; startY: number; active: boolean } | null>(null)
-const dragTargetFolder = ref<string | null | undefined>(undefined)
 const selectedFolder = ref<string | null>(null)
 const query = ref('')
 const expanded = ref<Set<string>>(new Set())
@@ -251,70 +249,8 @@ function toggleFolder(folderId: string) {
   expanded.value = next
 }
 
-function dragArticle(event: DragEvent, article: Article) {
-  event.dataTransfer?.setData('text/plain', article.id)
-  event.dataTransfer?.setData('application/x-wrtool-article', article.id)
-}
-
-function markDragTarget(folderId: string | null) {
-  dragTargetFolder.value = folderId
-}
-
-async function endArticleDrag(article: Article) {
-  const folderId = dragTargetFolder.value
-  dragTargetFolder.value = undefined
-  if (folderId === undefined) return
-  await move(article, folderId)
-}
-
-function startPointerDrag(event: PointerEvent, article: Article) {
-  if ((event.target as HTMLElement).closest('button, input, a')) return
-  pointerDrag.value = { articleId: article.id, startX: event.clientX, startY: event.clientY, active: false }
-  window.addEventListener('pointermove', trackPointerDrag)
-  window.addEventListener('pointerup', finishPointerDrag, { once: true })
-  window.addEventListener('pointercancel', cancelPointerDrag, { once: true })
-}
-
-function trackPointerDrag(event: PointerEvent) {
-  const drag = pointerDrag.value
-  if (!drag) return
-  const moved = Math.abs(event.clientX - drag.startX) + Math.abs(event.clientY - drag.startY)
-  if (moved > 10) drag.active = true
-}
-
-async function finishPointerDrag(event: PointerEvent) {
-  const drag = pointerDrag.value
-  cleanupPointerDrag()
-  if (!drag?.active) return
-  const target = document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null
-  const dropTarget = target?.closest<HTMLElement>('[data-folder-drop]')
-  if (!dropTarget) return
-  const article = articles.value.find((item) => item.id === drag.articleId)
-  if (!article) return
-  await move(article, dropTarget.dataset.folderDrop || null)
-}
-
-function cancelPointerDrag() {
-  cleanupPointerDrag()
-}
-
-function cleanupPointerDrag() {
-  pointerDrag.value = null
-  window.removeEventListener('pointermove', trackPointerDrag)
-  window.removeEventListener('pointerup', finishPointerDrag)
-  window.removeEventListener('pointercancel', cancelPointerDrag)
-}
-
 function rowDepth(row: FolderArticleRow) {
   return `${10 + row.depth * 18}px`
-}
-
-async function dropArticle(event: DragEvent, folderId: string | null) {
-  dragTargetFolder.value = undefined
-  const articleId = event.dataTransfer?.getData('application/x-wrtool-article') || event.dataTransfer?.getData('text/plain')
-  const article = articles.value.find((item) => item.id === articleId)
-  if (!article) return
-  await move(article, folderId)
 }
 
 async function moveFromSelect(article: Article, event: Event) {
@@ -323,7 +259,6 @@ async function moveFromSelect(article: Article, event: Event) {
 }
 
 onMounted(load)
-onUnmounted(cleanupPointerDrag)
 </script>
 
 <template>
@@ -351,10 +286,6 @@ onUnmounted(cleanupPointerDrag)
           <div
             class="tree-row folder-row"
             :class="{ active: selectedFolder === null }"
-            data-folder-drop=""
-            @dragenter.prevent="markDragTarget(null)"
-            @dragover.prevent="markDragTarget(null)"
-            @drop.prevent="dropArticle($event, null)"
           >
             <button type="button" class="tree-main" @click="selectedFolder = null">
               <FileText :size="17" />
@@ -368,10 +299,6 @@ onUnmounted(cleanupPointerDrag)
               class="tree-row folder-row"
               :class="{ active: selectedFolder === row.folder.id }"
               :style="{ paddingLeft: rowDepth(row) }"
-              :data-folder-drop="row.folder.id"
-              @dragenter.prevent="markDragTarget(row.folder.id)"
-              @dragover.prevent="markDragTarget(row.folder.id)"
-              @drop.prevent="dropArticle($event, row.folder.id)"
             >
               <button
                 v-if="hasChildren(row.folder.id)"
@@ -421,10 +348,6 @@ onUnmounted(cleanupPointerDrag)
               v-else
               class="tree-row article-leaf"
               :style="{ paddingLeft: rowDepth({ ...row, depth: row.depth + 1 }) }"
-              draggable="true"
-              @dragstart="dragArticle($event, row.article)"
-              @dragend="endArticleDrag(row.article)"
-              @pointerdown="startPointerDrag($event, row.article)"
             >
               <div class="tree-main" @click="!isEditing('article', row.article.id) && router.push(`/articles/${row.article.id}`)">
                 <FileText :size="15" />
@@ -470,10 +393,6 @@ onUnmounted(cleanupPointerDrag)
             v-for="article in visibleArticles"
             :key="article.id"
             class="row"
-            draggable="true"
-            @dragstart="dragArticle($event, article)"
-            @dragend="endArticleDrag(article)"
-            @pointerdown="startPointerDrag($event, article)"
           >
             <RouterLink :to="`/articles/${article.id}`">
               <h2>{{ article.title || 'Untitled' }}</h2>
