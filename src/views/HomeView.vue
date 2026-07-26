@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronRight, Edit3, FileText, Folder, FolderPlus, Plus, Search, Trash2 } from 'lucide-vue-next'
+import { ChevronRight, Edit3, FileText, Folder, FolderPlus, GripVertical, Plus, Search, Trash2 } from 'lucide-vue-next'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
@@ -45,6 +45,16 @@ type PendingDelete =
   | { type: 'folder'; folder: DraftFolder; title: string; description: string }
   | { type: 'article'; article: Article; title: string; description: string }
 
+interface PointerMove {
+  article: Article
+  pointerId: number
+  startX: number
+  startY: number
+  x: number
+  y: number
+  moved: boolean
+}
+
 const router = useRouter()
 const articles = ref<Article[]>([])
 const folders = ref<DraftFolder[]>([])
@@ -57,6 +67,8 @@ const renamingId = ref('')
 const editingItem = ref<{ type: 'folder' | 'article'; id: string } | null>(null)
 const editingName = ref('')
 const pendingDelete = ref<PendingDelete | null>(null)
+const pointerMove = ref<PointerMove | null>(null)
+const moveTarget = ref<string | null | undefined>(undefined)
 const selectedFolder = ref<string | null>(null)
 const query = ref('')
 const expanded = ref<Set<string>>(new Set())
@@ -249,6 +261,52 @@ function toggleFolder(folderId: string) {
   expanded.value = next
 }
 
+function startPointerMove(event: PointerEvent, article: Article) {
+  const handle = event.currentTarget as HTMLElement
+  handle.setPointerCapture(event.pointerId)
+  pointerMove.value = {
+    article,
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    x: event.clientX,
+    y: event.clientY,
+    moved: false,
+  }
+  moveTarget.value = undefined
+}
+
+function trackPointerMove(event: PointerEvent) {
+  const activeMove = pointerMove.value
+  if (!activeMove || activeMove.pointerId !== event.pointerId) return
+  activeMove.x = event.clientX
+  activeMove.y = event.clientY
+  activeMove.moved ||= Math.abs(event.clientX - activeMove.startX) + Math.abs(event.clientY - activeMove.startY) > 6
+  if (!activeMove.moved) return
+  const element = document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null
+  const target = element?.closest<HTMLElement>('[data-move-target]')
+  moveTarget.value = target ? target.dataset.moveTarget || null : undefined
+}
+
+async function finishPointerMove(event: PointerEvent) {
+  const activeMove = pointerMove.value
+  if (!activeMove || activeMove.pointerId !== event.pointerId) return
+  const targetId = moveTarget.value
+  pointerMove.value = null
+  moveTarget.value = undefined
+  if (!activeMove.moved || targetId === undefined) return
+  await move(activeMove.article, targetId)
+}
+
+function cancelPointerMove() {
+  pointerMove.value = null
+  moveTarget.value = undefined
+}
+
+function isMoveTarget(folderId: string | null) {
+  return pointerMove.value?.moved && moveTarget.value === folderId
+}
+
 function rowDepth(row: FolderArticleRow) {
   return `${10 + row.depth * 18}px`
 }
@@ -285,7 +343,8 @@ onMounted(load)
         <nav class="tree" aria-label="Draft folders">
           <div
             class="tree-row folder-row"
-            :class="{ active: selectedFolder === null }"
+            :class="{ active: selectedFolder === null, 'move-target': isMoveTarget(null) }"
+            data-move-target=""
           >
             <button type="button" class="tree-main" @click="selectedFolder = null">
               <FileText :size="17" />
@@ -297,8 +356,9 @@ onMounted(load)
             <div
               v-if="row.type === 'folder'"
               class="tree-row folder-row"
-              :class="{ active: selectedFolder === row.folder.id }"
+              :class="{ active: selectedFolder === row.folder.id, 'move-target': isMoveTarget(row.folder.id) }"
               :style="{ paddingLeft: rowDepth(row) }"
+              :data-move-target="row.folder.id"
             >
               <button
                 v-if="hasChildren(row.folder.id)"
@@ -372,6 +432,17 @@ onMounted(load)
               >
                 <Edit3 :size="15" />
               </button>
+              <button
+                type="button"
+                class="tree-action drag-handle"
+                title="Drag to folder"
+                @pointerdown.stop.prevent="startPointerMove($event, row.article)"
+                @pointermove.stop="trackPointerMove"
+                @pointerup.stop="finishPointerMove"
+                @pointercancel.stop="cancelPointerMove"
+              >
+                <GripVertical :size="15" />
+              </button>
             </div>
           </template>
         </nav>
@@ -409,6 +480,17 @@ onMounted(load)
                 </select>
               </label>
               <RouterLink class="icon-link" :to="`/articles/${article.id}`" title="Edit"><Edit3 :size="18" /></RouterLink>
+              <button
+                type="button"
+                class="drag-handle"
+                title="Drag to folder"
+                @pointerdown.stop.prevent="startPointerMove($event, article)"
+                @pointermove.stop="trackPointerMove"
+                @pointerup.stop="finishPointerMove"
+                @pointercancel.stop="cancelPointerMove"
+              >
+                <GripVertical :size="18" />
+              </button>
               <button type="button" title="Delete draft" :disabled="deletingId === article.id" @click.stop="requestDeleteArticle(article)">
                 <Trash2 :size="18" />
               </button>
@@ -428,6 +510,14 @@ onMounted(load)
           <button type="button" class="danger" :disabled="!!deletingId || !!deletingFolderId" @click="confirmDelete">Delete</button>
         </div>
       </section>
+    </div>
+    <div
+      v-if="pointerMove?.moved"
+      class="move-ghost"
+      :style="{ transform: `translate(${pointerMove.x + 14}px, ${pointerMove.y + 14}px)` }"
+    >
+      <FileText :size="16" />
+      <span>{{ pointerMove.article.title || 'Untitled' }}</span>
     </div>
   </AppShell>
 </template>
@@ -560,6 +650,12 @@ small {
   color: var(--text);
 }
 
+.folder-row.move-target {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--text);
+}
+
 .tree-main,
 .article-leaf {
   min-width: 0;
@@ -624,6 +720,15 @@ small {
 .tree-row:hover .tree-action,
 .tree-action:focus-visible {
   opacity: 1;
+}
+
+.drag-handle {
+  cursor: grab;
+  touch-action: none;
+}
+
+.drag-handle:active {
+  cursor: grabbing;
 }
 
 .article-leaf {
@@ -765,6 +870,31 @@ small {
   border-color: #b42318;
   background: #b42318;
   color: #fff;
+}
+
+.move-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 60;
+  display: flex;
+  max-width: 240px;
+  align-items: center;
+  gap: 7px;
+  overflow: hidden;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 0.18);
+  color: var(--text);
+  padding: 8px 10px;
+  pointer-events: none;
+}
+
+.move-ghost span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @media (max-width: 860px) {
