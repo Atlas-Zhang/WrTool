@@ -19,6 +19,7 @@ const folders = ref<DraftFolder[]>([])
 const loading = ref(true)
 const creating = ref(false)
 const folderName = ref('')
+const deletingId = ref('')
 const selectedFolder = ref<string | null>(null)
 const query = ref('')
 const expanded = ref<Set<string>>(new Set())
@@ -51,8 +52,8 @@ async function createNew() {
 }
 
 async function addFolder() {
-  if (!user.value || !folderName.value.trim()) return
-  const folder = await createFolder(user.value.id, folderName.value, selectedFolder.value)
+  if (!user.value) return
+  const folder = await createFolder(user.value.id, folderName.value || 'Untitled folder', selectedFolder.value)
   folderName.value = ''
   selectedFolder.value = folder.id
   expanded.value.add(folder.id)
@@ -66,7 +67,12 @@ async function move(article: Article, folderId: string | null) {
 }
 
 async function remove(article: Article) {
+  if (deletingId.value) return
+  const confirmed = window.confirm(`Delete draft "${article.title || 'Untitled'}"?`)
+  if (!confirmed) return
+  deletingId.value = article.id
   await deleteDraftArticle(article.id)
+  deletingId.value = ''
   await load()
 }
 
@@ -115,8 +121,11 @@ onMounted(load)
     <section class="page">
       <aside class="explorer">
         <header>
-          <h2>Files</h2>
-          <button type="button" title="New folder in current folder" :disabled="!folderName.trim()" @click="addFolder">
+          <div>
+            <h2>Files</h2>
+            <p>{{ currentFolderName }}</p>
+          </div>
+          <button type="button" title="New folder in current folder" @click="addFolder">
             <FolderPlus :size="17" />
           </button>
         </header>
@@ -126,6 +135,7 @@ onMounted(load)
         </label>
         <form class="new-folder" @submit.prevent="addFolder">
           <input v-model="folderName" placeholder="New folder" />
+          <button type="submit" title="Create folder"><Plus :size="16" /></button>
         </form>
         <nav class="tree" aria-label="Draft folders">
           <button
@@ -185,7 +195,7 @@ onMounted(load)
             </RouterLink>
             <div class="row-actions">
               <RouterLink class="icon-link" :to="`/articles/${article.id}`" title="Edit"><Edit3 :size="18" /></RouterLink>
-              <button type="button" title="Delete draft" @click="remove(article)"><Trash2 :size="18" /></button>
+              <button type="button" title="Delete draft" :disabled="deletingId === article.id" @click.stop="remove(article)"><Trash2 :size="18" /></button>
             </div>
           </article>
           <section v-if="visibleArticles.length === 0" class="empty">No drafts in this folder.</section>
@@ -247,13 +257,18 @@ h1 {
   font-size: 18px;
 }
 
+.explorer header p {
+  margin-top: 2px;
+  font-size: 12px;
+}
+
 p,
 small {
   color: var(--muted);
 }
 
 .search,
-.new-folder input {
+.new-folder {
   display: flex;
   width: 100%;
   align-items: center;
@@ -275,8 +290,14 @@ small {
   outline: 0;
 }
 
-.new-folder input {
-  display: block;
+.new-folder button {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  flex: 0 0 auto;
+  place-items: center;
+  padding: 0;
 }
 
 .tree {
@@ -393,9 +414,42 @@ small {
   .explorer {
     position: static;
   }
+
+  .tree {
+    display: flex;
+    overflow-x: auto;
+    padding-bottom: 3px;
+  }
+
+  .tree-row {
+    width: auto;
+    min-width: max-content;
+    flex: 0 0 auto;
+  }
 }
 
 @media (max-width: 560px) {
+  .page {
+    gap: 16px;
+  }
+
+  .explorer {
+    padding: 12px;
+  }
+
+  .explorer header {
+    align-items: flex-start;
+  }
+
+  .search,
+  .new-folder {
+    margin-top: 10px;
+  }
+
+  h1 {
+    font-size: 36px;
+  }
+
   .toolbar,
   .row {
     align-items: stretch;

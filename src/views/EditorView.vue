@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import DOMPurify from 'dompurify'
-import { Archive, Camera, Code2, Crosshair, Images, ImagePlus, ListTree, Save } from 'lucide-vue-next'
+import { Archive, ArrowLeft, Camera, Code2, Crosshair, Images, ImagePlus, ListTree, Save } from 'lucide-vue-next'
 import MarkdownIt from 'markdown-it'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -74,6 +74,7 @@ const outline = computed<OutlineItem[]>(() => {
     }
   })
 })
+const backTarget = computed(() => (article.value?.status === 'archived' ? '/archive' : '/'))
 
 async function load() {
   const loaded = await getArticle(String(route.params.id))
@@ -361,6 +362,10 @@ function writeLocalDraft(articleId: string, updatedAt = Date.now()) {
       </aside>
 
       <main class="writer">
+        <RouterLink class="back-link" :to="backTarget">
+          <ArrowLeft :size="17" />
+          Back
+        </RouterLink>
         <header class="editor-header">
           <input v-model="title" aria-label="Article title" class="title" />
           <div class="meta">
@@ -533,6 +538,25 @@ function writeLocalDraft(articleId: string, updatedAt = Date.now()) {
   max-width: var(--reading-width);
   gap: 8px;
   margin: 0 auto 10px;
+}
+
+.back-link {
+  display: inline-flex;
+  max-width: var(--reading-width);
+  align-items: center;
+  gap: 6px;
+  margin: 0 auto 12px;
+  color: var(--muted);
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.writer > .back-link {
+  display: flex;
+}
+
+.back-link:hover {
+  color: var(--accent);
 }
 
 .title {
