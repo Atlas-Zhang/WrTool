@@ -34,6 +34,12 @@ interface FolderArticleRow {
   depth: number
 }
 
+interface PendingDelete {
+  folder: DraftFolder
+  title: string
+  description: string
+}
+
 const router = useRouter()
 const articles = ref<Article[]>([])
 const folders = ref<DraftFolder[]>([])
@@ -46,6 +52,7 @@ const deletingFolderId = ref('')
 const renamingId = ref('')
 const editingItem = ref<{ type: 'folder' | 'article'; id: string } | null>(null)
 const editingName = ref('')
+const pendingDelete = ref<PendingDelete | null>(null)
 
 const currentFolder = computed(() => folders.value.find((folder) => folder.id === selectedFolder.value) ?? null)
 const currentFolderName = computed(() => currentFolder.value?.name ?? 'Archive')
@@ -81,14 +88,18 @@ async function addFolder() {
   await load()
 }
 
-async function removeFolder(folder: DraftFolder) {
-  if (deletingFolderId.value) return
+function requestDeleteFolder(folder: DraftFolder) {
   const childCount = folders.value.filter((item) => item.parent_id === folder.id).length
   const articleCount = folderArticleCount(folder.id)
-  const confirmed = window.confirm(
-    `Delete folder "${folder.name}"? ${articleCount} archived article(s) will move to All archive.${childCount ? ` ${childCount} child folder(s) will also be deleted.` : ''}`,
-  )
-  if (!confirmed) return
+  pendingDelete.value = {
+    folder,
+    title: `Delete "${folder.name}"`,
+    description: `${articleCount} archived article(s) will move to All archive.${childCount ? ` ${childCount} child folder(s) will also be deleted.` : ''}`,
+  }
+}
+
+async function removeFolder(folder: DraftFolder) {
+  if (deletingFolderId.value) return
   deletingFolderId.value = folder.id
   try {
     await deleteFolder(folder.id)
@@ -97,6 +108,13 @@ async function removeFolder(folder: DraftFolder) {
   } finally {
     deletingFolderId.value = ''
   }
+}
+
+async function confirmDelete() {
+  const target = pendingDelete.value
+  if (!target) return
+  await removeFolder(target.folder)
+  pendingDelete.value = null
 }
 
 function startRenameFolder(folder: DraftFolder) {
@@ -290,7 +308,7 @@ onMounted(load)
                 class="tree-action"
                 title="Delete folder"
                 :disabled="deletingFolderId === row.folder.id"
-                @click.stop="removeFolder(row.folder)"
+                @click.stop="requestDeleteFolder(row.folder)"
               >
                 <Trash2 :size="15" />
               </button>
@@ -354,6 +372,17 @@ onMounted(load)
         </section>
       </main>
     </section>
+
+    <div v-if="pendingDelete" class="confirm-backdrop" @click.self="pendingDelete = null">
+      <section class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="delete-title">
+        <h2 id="delete-title">{{ pendingDelete.title }}</h2>
+        <p>{{ pendingDelete.description }}</p>
+        <div class="confirm-actions">
+          <button type="button" @click="pendingDelete = null">Cancel</button>
+          <button type="button" class="danger" :disabled="!!deletingFolderId" @click="confirmDelete">Delete</button>
+        </div>
+      </section>
+    </div>
   </AppShell>
 </template>
 
@@ -616,6 +645,48 @@ small {
 
 .empty {
   color: var(--muted);
+}
+
+.confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  background: rgb(18 18 18 / 0.28);
+  padding: 18px;
+}
+
+.confirm-card {
+  width: min(420px, 100%);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 18px 60px rgb(0 0 0 / 0.18);
+  padding: 22px;
+}
+
+.confirm-card h2 {
+  margin-bottom: 8px;
+  font-size: 22px;
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.confirm-actions button {
+  min-height: 38px;
+  padding: 8px 14px;
+}
+
+.confirm-actions .danger {
+  border-color: #b42318;
+  background: #b42318;
+  color: #fff;
 }
 
 @media (max-width: 860px) {

@@ -35,6 +35,10 @@ interface FolderArticleRow {
   depth: number
 }
 
+type PendingDelete =
+  | { type: 'folder'; folder: DraftFolder; title: string; description: string }
+  | { type: 'article'; article: Article; title: string; description: string }
+
 const router = useRouter()
 const articles = ref<Article[]>([])
 const folders = ref<DraftFolder[]>([])
@@ -46,6 +50,7 @@ const deletingFolderId = ref('')
 const renamingId = ref('')
 const editingItem = ref<{ type: 'folder' | 'article'; id: string } | null>(null)
 const editingName = ref('')
+const pendingDelete = ref<PendingDelete | null>(null)
 const selectedFolder = ref<string | null>(null)
 const query = ref('')
 const expanded = ref<Set<string>>(new Set())
@@ -87,14 +92,19 @@ async function addFolder() {
   await load()
 }
 
-async function removeFolder(folder: DraftFolder) {
-  if (deletingFolderId.value) return
+function requestDeleteFolder(folder: DraftFolder) {
   const childCount = folders.value.filter((item) => item.parent_id === folder.id).length
   const articleCount = folderArticleCount(folder.id)
-  const confirmed = window.confirm(
-    `Delete folder "${folder.name}"? ${articleCount} draft(s) will move to All drafts.${childCount ? ` ${childCount} child folder(s) will also be deleted.` : ''}`,
-  )
-  if (!confirmed) return
+  pendingDelete.value = {
+    type: 'folder',
+    folder,
+    title: `Delete "${folder.name}"`,
+    description: `${articleCount} draft(s) will move to All drafts.${childCount ? ` ${childCount} child folder(s) will also be deleted.` : ''}`,
+  }
+}
+
+async function removeFolder(folder: DraftFolder) {
+  if (deletingFolderId.value) return
   deletingFolderId.value = folder.id
   try {
     await deleteFolder(folder.id)
@@ -156,10 +166,17 @@ async function move(article: Article, folderId: string | null) {
   await load()
 }
 
+function requestDeleteArticle(article: Article) {
+  pendingDelete.value = {
+    type: 'article',
+    article,
+    title: `Delete "${article.title || 'Untitled'}"`,
+    description: 'This draft will be deleted permanently.',
+  }
+}
+
 async function remove(article: Article) {
   if (deletingId.value) return
-  const confirmed = window.confirm(`Delete draft "${article.title || 'Untitled'}"?`)
-  if (!confirmed) return
   deletingId.value = article.id
   try {
     await deleteDraftArticle(article.id)
@@ -167,6 +184,14 @@ async function remove(article: Article) {
   } finally {
     deletingId.value = ''
   }
+}
+
+async function confirmDelete() {
+  const target = pendingDelete.value
+  if (!target) return
+  if (target.type === 'folder') await removeFolder(target.folder)
+  else await remove(target.article)
+  pendingDelete.value = null
 }
 
 function flattenTree(parentId: string | null, depth: number): TreeRow[] {
@@ -310,7 +335,7 @@ onMounted(load)
                 class="tree-action"
                 title="Delete folder"
                 :disabled="deletingFolderId === row.folder.id"
-                @click.stop="removeFolder(row.folder)"
+                @click.stop="requestDeleteFolder(row.folder)"
               >
                 <Trash2 :size="15" />
               </button>
@@ -369,13 +394,26 @@ onMounted(load)
             </RouterLink>
             <div class="row-actions">
               <RouterLink class="icon-link" :to="`/articles/${article.id}`" title="Edit"><Edit3 :size="18" /></RouterLink>
-              <button type="button" title="Delete draft" :disabled="deletingId === article.id" @click.stop="remove(article)"><Trash2 :size="18" /></button>
+              <button type="button" title="Delete draft" :disabled="deletingId === article.id" @click.stop="requestDeleteArticle(article)">
+                <Trash2 :size="18" />
+              </button>
             </div>
           </article>
           <section v-if="visibleArticles.length === 0" class="empty">No drafts in this folder.</section>
         </section>
       </main>
     </section>
+
+    <div v-if="pendingDelete" class="confirm-backdrop" @click.self="pendingDelete = null">
+      <section class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="delete-title">
+        <h2 id="delete-title">{{ pendingDelete.title }}</h2>
+        <p>{{ pendingDelete.description }}</p>
+        <div class="confirm-actions">
+          <button type="button" @click="pendingDelete = null">Cancel</button>
+          <button type="button" class="danger" :disabled="!!deletingId || !!deletingFolderId" @click="confirmDelete">Delete</button>
+        </div>
+      </section>
+    </div>
   </AppShell>
 </template>
 
@@ -650,6 +688,48 @@ small {
 
 .empty {
   color: var(--muted);
+}
+
+.confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  background: rgb(18 18 18 / 0.28);
+  padding: 18px;
+}
+
+.confirm-card {
+  width: min(420px, 100%);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 18px 60px rgb(0 0 0 / 0.18);
+  padding: 22px;
+}
+
+.confirm-card h2 {
+  margin-bottom: 8px;
+  font-size: 22px;
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.confirm-actions button {
+  min-height: 38px;
+  padding: 8px 14px;
+}
+
+.confirm-actions .danger {
+  border-color: #b42318;
+  background: #b42318;
+  color: #fff;
 }
 
 @media (max-width: 860px) {
