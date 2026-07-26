@@ -3,18 +3,19 @@ import { FileText, Image, PencilLine } from 'lucide-vue-next'
 import { computed, onMounted, ref } from 'vue'
 
 import AppShell from '@/components/AppShell.vue'
-import { getArticleStats } from '@/lib/articles'
-import type { Article } from '@/lib/types'
-
-type StatArticle = Pick<Article, 'id' | 'created_at' | 'updated_at' | 'status' | 'word_count' | 'image_count'>
+import { getWritingActivity } from '@/lib/articles'
+import type { WritingActivity } from '@/lib/types'
 
 interface StatRow {
   key: string
-  total: number
-  draft: number
-  archived: number
+  events: number
+  articles: number
   words: number
   images: number
+  created: number
+  updated: number
+  archived: number
+  restored: number
 }
 
 interface DayCell extends StatRow {
@@ -23,31 +24,30 @@ interface DayCell extends StatRow {
   level: number
 }
 
-const articles = ref<StatArticle[]>([])
+const activities = ref<WritingActivity[]>([])
 const selectedYear = ref(new Date().getFullYear())
 
 const availableYears = computed(() => {
   const years = new Set([new Date().getFullYear()])
-  for (const article of articles.value) years.add(new Date(article.updated_at).getFullYear())
+  for (const activity of activities.value) years.add(new Date(activity.created_at).getFullYear())
   return [...years].sort((a, b) => b - a)
 })
 
-const selectedYearArticles = computed(() =>
-  articles.value.filter((article) => new Date(article.updated_at).getFullYear() === selectedYear.value),
+const selectedYearActivities = computed(() =>
+  activities.value.filter((activity) => new Date(activity.created_at).getFullYear() === selectedYear.value),
 )
 
-const totalWords = computed(() => selectedYearArticles.value.reduce((sum, article) => sum + (article.word_count ?? 0), 0))
-const totalImages = computed(() =>
-  selectedYearArticles.value.reduce((sum, article) => sum + (article.image_count ?? 0), 0),
-)
-const draftCount = computed(() => selectedYearArticles.value.filter((article) => article.status === 'draft').length)
+const totalWords = computed(() => selectedYearActivities.value.reduce((sum, activity) => sum + activity.word_delta, 0))
+const totalImages = computed(() => selectedYearActivities.value.reduce((sum, activity) => sum + activity.image_delta, 0))
+const changedArticles = computed(() => new Set(selectedYearActivities.value.map((activity) => activity.article_id).filter(Boolean)).size)
+const totalEvents = computed(() => selectedYearActivities.value.length)
 
 const dailyRows = computed(() => buildRows('day'))
 const monthlyRows = computed(() => buildRows('month'))
 const yearlyRows = computed(() => buildRows('year'))
 const heatmapWeeks = computed(() => buildHeatmap())
 const heatmapColumnStyle = computed(() => ({ '--week-count': heatmapWeeks.value.length }))
-const heatmapTotal = computed(() => heatmapWeeks.value.flat().filter((day) => day.total > 0).length)
+const heatmapTotal = computed(() => heatmapWeeks.value.flat().filter((day) => day.events > 0).length)
 const monthLabels = computed(() => {
   const labels: Array<{ label: string; index: number }> = []
   let last = ''
@@ -63,22 +63,26 @@ const monthLabels = computed(() => {
 })
 
 onMounted(async () => {
-  articles.value = await getArticleStats()
+  activities.value = await getWritingActivity()
   selectedYear.value = availableYears.value[0] ?? new Date().getFullYear()
 })
 
 function buildRows(unit: 'day' | 'month' | 'year') {
   const map = new Map<string, StatRow>()
-  const source = unit === 'year' ? articles.value : selectedYearArticles.value
-  for (const article of source) {
-    const date = new Date(article.updated_at)
+  const source = unit === 'year' ? activities.value : selectedYearActivities.value
+  for (const activity of source) {
+    const date = new Date(activity.created_at)
     const key = formatKey(date, unit)
-    const row = map.get(key) ?? { key, total: 0, draft: 0, archived: 0, words: 0, images: 0 }
-    row.total += 1
-    row.words += article.word_count ?? 0
-    row.images += article.image_count ?? 0
-    if (article.status === 'draft') row.draft += 1
-    if (article.status === 'archived') row.archived += 1
+    const row =
+      map.get(key) ?? { key, events: 0, articles: 0, words: 0, images: 0, created: 0, updated: 0, archived: 0, restored: 0 }
+    row.events += 1
+    row.articles += activity.article_delta
+    row.words += activity.word_delta
+    row.images += activity.image_delta
+    if (activity.event_type === 'article_created') row.created += 1
+    if (activity.event_type === 'article_updated') row.updated += 1
+    if (activity.event_type === 'article_archived') row.archived += 1
+    if (activity.event_type === 'article_restored') row.restored += 1
     map.set(key, row)
   }
   return [...map.values()].sort((a, b) => b.key.localeCompare(a.key))
@@ -91,7 +95,7 @@ function buildHeatmap() {
   const end = endOfWeek(yearEnd)
   const daily = new Map(dailyRows.value.map((row) => [row.key, row]))
   const weeks: DayCell[][] = []
-  const maxWords = Math.max(...dailyRows.value.map((row) => row.words), 1)
+  const maxScore = Math.max(...dailyRows.value.map(activityScore), 1)
 
   const weekCount = Math.floor((end.getTime() - start.getTime()) / (7 * 24 * 60 * 60 * 1000)) + 1
   for (let weekIndex = 0; weekIndex < weekCount; weekIndex += 1) {
@@ -99,23 +103,31 @@ function buildHeatmap() {
     for (let dayIndex = 0; dayIndex < 7; dayIndex += 1) {
       const date = addDays(start, weekIndex * 7 + dayIndex)
       const dateKey = formatKey(date, 'day')
-      const row = daily.get(dateKey) ?? { key: dateKey, total: 0, draft: 0, archived: 0, words: 0, images: 0 }
+      const row =
+        daily.get(dateKey) ?? { key: dateKey, events: 0, articles: 0, words: 0, images: 0, created: 0, updated: 0, archived: 0, restored: 0 }
       const isSelectedYear = date.getFullYear() === selectedYear.value
       week.push({
         ...row,
-        total: isSelectedYear ? row.total : 0,
-        draft: isSelectedYear ? row.draft : 0,
+        events: isSelectedYear ? row.events : 0,
+        articles: isSelectedYear ? row.articles : 0,
         archived: isSelectedYear ? row.archived : 0,
+        created: isSelectedYear ? row.created : 0,
+        updated: isSelectedYear ? row.updated : 0,
+        restored: isSelectedYear ? row.restored : 0,
         words: isSelectedYear ? row.words : 0,
         images: isSelectedYear ? row.images : 0,
         date,
         dateKey,
-        level: !isSelectedYear || row.words === 0 ? 0 : Math.min(4, Math.ceil((row.words / maxWords) * 4)),
+        level: !isSelectedYear || activityScore(row) === 0 ? 0 : Math.min(4, Math.ceil((activityScore(row) / maxScore) * 4)),
       })
     }
     weeks.push(week)
   }
   return weeks
+}
+
+function activityScore(row: Pick<StatRow, 'words' | 'images' | 'events'>) {
+  return Math.abs(row.words) + Math.abs(row.images) * 20 + row.events
 }
 
 function formatKey(date: Date, unit: 'day' | 'month' | 'year') {
@@ -148,6 +160,10 @@ function addDays(date: Date, days: number) {
   copy.setDate(copy.getDate() + days)
   return copy
 }
+
+function dayTitle(day: DayCell) {
+  return `${day.dateKey}: ${day.events} events, ${day.words >= 0 ? '+' : ''}${day.words} words, ${day.images >= 0 ? '+' : ''}${day.images} images, ${day.created} created, ${day.updated} updated, ${day.archived} archived, ${day.restored} restored`
+}
 </script>
 
 <template>
@@ -160,21 +176,21 @@ function addDays(date: Date, days: number) {
     <section class="summary">
       <article>
         <FileText :size="20" />
-        <span>Articles</span>
-        <strong>{{ selectedYearArticles.length }}</strong>
-        <small>{{ draftCount }} drafts</small>
+        <span>Changed articles</span>
+        <strong>{{ changedArticles }}</strong>
+        <small>{{ totalEvents }} activity events</small>
       </article>
       <article>
         <PencilLine :size="20" />
-        <span>Edited words</span>
+        <span>Word delta</span>
         <strong>{{ totalWords.toLocaleString() }}</strong>
-        <small>Current article totals</small>
+        <small>Immutable activity sum</small>
       </article>
       <article>
         <Image :size="20" />
-        <span>Uploaded images</span>
+        <span>Image delta</span>
         <strong>{{ totalImages.toLocaleString() }}</strong>
-        <small>Referenced in drafts</small>
+        <small>Immutable activity sum</small>
       </article>
     </section>
 
@@ -183,7 +199,7 @@ function addDays(date: Date, days: number) {
         <header>
           <div>
             <h2>{{ heatmapTotal }} writing days in {{ selectedYear }}</h2>
-            <p>{{ totalWords.toLocaleString() }} words and {{ totalImages.toLocaleString() }} images this year.</p>
+            <p>{{ totalWords.toLocaleString() }} word delta and {{ totalImages.toLocaleString() }} image delta this year.</p>
           </div>
           <div class="legend"><span>Less</span><i v-for="level in 5" :key="level" :data-level="level - 1"></i><span>More</span></div>
         </header>
@@ -199,7 +215,7 @@ function addDays(date: Date, days: number) {
                 :key="day.dateKey"
                 class="day"
                 :data-level="day.level"
-                :title="`${day.dateKey}: ${day.total} articles, ${day.words} words, ${day.images} images`"
+                :title="dayTitle(day)"
               ></span>
             </div>
           </div>
@@ -224,11 +240,11 @@ function addDays(date: Date, days: number) {
         <h2>By day</h2>
         <table>
           <thead>
-            <tr><th>Day</th><th>Articles</th><th>Words</th><th>Images</th></tr>
+            <tr><th>Day</th><th>Events</th><th>Articles</th><th>Words</th><th>Images</th></tr>
           </thead>
           <tbody>
             <tr v-for="row in dailyRows.slice(0, 14)" :key="row.key">
-              <td data-label="Day">{{ row.key }}</td><td data-label="Articles">{{ row.total }}</td><td data-label="Words">{{ row.words }}</td><td data-label="Images">{{ row.images }}</td>
+              <td data-label="Day">{{ row.key }}</td><td data-label="Events">{{ row.events }}</td><td data-label="Articles">{{ row.articles }}</td><td data-label="Words">{{ row.words }}</td><td data-label="Images">{{ row.images }}</td>
             </tr>
           </tbody>
         </table>
@@ -237,11 +253,11 @@ function addDays(date: Date, days: number) {
         <h2>By month</h2>
         <table>
           <thead>
-            <tr><th>Month</th><th>Total</th><th>Draft</th><th>Archived</th><th>Words</th><th>Images</th></tr>
+            <tr><th>Month</th><th>Events</th><th>Articles</th><th>Created</th><th>Archived</th><th>Words</th><th>Images</th></tr>
           </thead>
           <tbody>
             <tr v-for="row in monthlyRows" :key="row.key">
-              <td data-label="Month">{{ row.key }}</td><td data-label="Total">{{ row.total }}</td><td data-label="Draft">{{ row.draft }}</td><td data-label="Archived">{{ row.archived }}</td><td data-label="Words">{{ row.words }}</td><td data-label="Images">{{ row.images }}</td>
+              <td data-label="Month">{{ row.key }}</td><td data-label="Events">{{ row.events }}</td><td data-label="Articles">{{ row.articles }}</td><td data-label="Created">{{ row.created }}</td><td data-label="Archived">{{ row.archived }}</td><td data-label="Words">{{ row.words }}</td><td data-label="Images">{{ row.images }}</td>
             </tr>
           </tbody>
         </table>
@@ -250,11 +266,11 @@ function addDays(date: Date, days: number) {
         <h2>By year</h2>
         <table>
           <thead>
-            <tr><th>Year</th><th>Total</th><th>Draft</th><th>Archived</th><th>Words</th><th>Images</th></tr>
+            <tr><th>Year</th><th>Events</th><th>Articles</th><th>Created</th><th>Archived</th><th>Words</th><th>Images</th></tr>
           </thead>
           <tbody>
             <tr v-for="row in yearlyRows" :key="row.key">
-              <td data-label="Year">{{ row.key }}</td><td data-label="Total">{{ row.total }}</td><td data-label="Draft">{{ row.draft }}</td><td data-label="Archived">{{ row.archived }}</td><td data-label="Words">{{ row.words }}</td><td data-label="Images">{{ row.images }}</td>
+              <td data-label="Year">{{ row.key }}</td><td data-label="Events">{{ row.events }}</td><td data-label="Articles">{{ row.articles }}</td><td data-label="Created">{{ row.created }}</td><td data-label="Archived">{{ row.archived }}</td><td data-label="Words">{{ row.words }}</td><td data-label="Images">{{ row.images }}</td>
             </tr>
           </tbody>
         </table>

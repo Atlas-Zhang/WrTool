@@ -1,22 +1,28 @@
 <script setup lang="ts">
-import { RotateCcw } from 'lucide-vue-next'
+import { Edit3, RotateCcw } from 'lucide-vue-next'
 import { onMounted, ref } from 'vue'
 
 import AppShell from '@/components/AppShell.vue'
-import { listArticles, restoreArticle } from '@/lib/articles'
-import type { Article } from '@/lib/types'
+import { listArticles, listFolders, moveArticleToFolder, restoreArticle } from '@/lib/articles'
+import type { Article, DraftFolder } from '@/lib/types'
 
 const articles = ref<Article[]>([])
+const folders = ref<DraftFolder[]>([])
 const loading = ref(true)
 
 async function load() {
   loading.value = true
-  articles.value = await listArticles('archived')
+  ;[articles.value, folders.value] = await Promise.all([listArticles('archived'), listFolders()])
   loading.value = false
 }
 
 async function restore(id: string) {
   await restoreArticle(id)
+  await load()
+}
+
+async function move(article: Article, value: string) {
+  await moveArticleToFolder(article.id, value || null)
   await load()
 }
 
@@ -39,7 +45,14 @@ onMounted(load)
           <h2>{{ article.title || 'Untitled' }}</h2>
           <p>Archived {{ new Date(article.updated_at).toLocaleString() }}</p>
         </div>
-        <button type="button" title="Restore" @click="restore(article.id)"><RotateCcw :size="18" /></button>
+        <div class="row-actions">
+          <select :value="article.folder_id ?? ''" title="Move folder" @change="move(article, ($event.target as HTMLSelectElement).value)">
+            <option value="">No folder</option>
+            <option v-for="folder in folders" :key="folder.id" :value="folder.id">{{ folder.name }}</option>
+          </select>
+          <RouterLink class="icon-link" :to="`/articles/${article.id}`" title="Edit"><Edit3 :size="18" /></RouterLink>
+          <button type="button" title="Restore" @click="restore(article.id)"><RotateCcw :size="18" /></button>
+        </div>
       </article>
     </section>
   </AppShell>
@@ -100,9 +113,49 @@ p {
   place-items: center;
 }
 
+.row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.row-actions select {
+  min-height: 42px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 8px 10px;
+}
+
+.icon-link {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  text-decoration: none;
+}
+
 .empty {
   max-width: 900px;
   margin: 0 auto;
   color: var(--muted);
+}
+
+@media (max-width: 560px) {
+  .row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .row-actions {
+    width: 100%;
+  }
+
+  .row-actions select {
+    flex: 1;
+  }
 }
 </style>

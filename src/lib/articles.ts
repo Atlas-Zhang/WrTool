@@ -1,4 +1,14 @@
-import type { Article, ArticleImage, ArticleStatus, DraftSnapshot, GalleryImage, Json } from './types'
+import type {
+  ActivityEventType,
+  Article,
+  ArticleImage,
+  ArticleStatus,
+  DraftFolder,
+  DraftSnapshot,
+  GalleryImage,
+  Json,
+  WritingActivity,
+} from './types'
 import { supabase } from './supabase'
 
 export const emptyDoc = ''
@@ -14,6 +24,39 @@ export async function listArticles(status: ArticleStatus = 'draft'): Promise<Art
   return data as Article[]
 }
 
+export async function listFolders(): Promise<DraftFolder[]> {
+  const { data, error } = await supabase
+    .from('draft_folders')
+    .select('*')
+    .order('updated_at', { ascending: false })
+
+  if (error) throw error
+  return data as DraftFolder[]
+}
+
+export async function createFolder(userId: string, name: string): Promise<DraftFolder> {
+  const { data, error } = await supabase
+    .from('draft_folders')
+    .insert({ user_id: userId, name: name.trim() || 'Untitled folder' })
+    .select('*')
+    .single()
+
+  if (error) throw error
+  return data as DraftFolder
+}
+
+export async function moveArticleToFolder(articleId: string, folderId: string | null): Promise<Article> {
+  const { data, error } = await supabase
+    .from('articles')
+    .update({ folder_id: folderId, updated_at: new Date().toISOString() })
+    .eq('id', articleId)
+    .select('*')
+    .single()
+
+  if (error) throw error
+  return data as Article
+}
+
 export async function getArticle(id: string): Promise<Article> {
   const { data, error } = await supabase.from('articles').select('*').eq('id', id).single()
   if (error) throw error
@@ -23,6 +66,7 @@ export async function getArticle(id: string): Promise<Article> {
 export async function createArticle(userId: string): Promise<Article> {
   const article = {
     user_id: userId,
+    folder_id: null,
     title: 'Untitled',
     content: emptyDoc,
     status: 'draft' as const,
@@ -32,12 +76,20 @@ export async function createArticle(userId: string): Promise<Article> {
 
   const { data, error } = await supabase.from('articles').insert(article).select('*').single()
   if (error) throw error
+  await recordActivity({
+    article_id: data.id,
+    event_type: 'article_created',
+    word_delta: 0,
+    image_delta: 0,
+    article_delta: 1,
+  })
   await writeAudit('article_created', 'article', data.id)
   return data as Article
 }
 
 export async function saveArticle(article: Pick<Article, 'id' | 'title' | 'content'>): Promise<Article> {
   const stats = getContentStats(article.content)
+  const previous = await getArticle(article.id)
   const { data, error } = await supabase
     .from('articles')
     .update({
@@ -52,6 +104,18 @@ export async function saveArticle(article: Pick<Article, 'id' | 'title' | 'conte
     .single()
 
   if (error) throw error
+  const wordDelta = stats.wordCount - (previous.word_count ?? 0)
+  const imageDelta = stats.imageCount - (previous.image_count ?? 0)
+  const contentChanged = previous.content !== article.content || previous.title !== article.title
+  if (contentChanged || wordDelta !== 0 || imageDelta !== 0) {
+    await recordActivity({
+      article_id: data.id,
+      event_type: 'article_updated',
+      word_delta: wordDelta,
+      image_delta: imageDelta,
+      article_delta: 1,
+    })
+  }
   await writeAudit('article_updated', 'article', data.id)
   return data as Article
 }
@@ -65,6 +129,13 @@ export async function archiveArticle(id: string): Promise<Article> {
     .single()
 
   if (error) throw error
+  await recordActivity({
+    article_id: id,
+    event_type: 'article_archived',
+    word_delta: 0,
+    image_delta: 0,
+    article_delta: 1,
+  })
   await writeAudit('article_archived', 'article', id)
   return data as Article
 }
@@ -78,8 +149,21 @@ export async function restoreArticle(id: string): Promise<Article> {
     .single()
 
   if (error) throw error
+  await recordActivity({
+    article_id: id,
+    event_type: 'article_restored',
+    word_delta: 0,
+    image_delta: 0,
+    article_delta: 1,
+  })
   await writeAudit('article_restored', 'article', id)
   return data as Article
+}
+
+export async function deleteDraftArticle(id: string) {
+  const { error } = await supabase.from('articles').delete().eq('id', id).eq('status', 'draft')
+  if (error) throw error
+  await writeAudit('article_deleted', 'article', id)
 }
 
 export async function listSnapshots(articleId: string): Promise<DraftSnapshot[]> {
@@ -93,16 +177,14 @@ export async function listSnapshots(articleId: string): Promise<DraftSnapshot[]>
   return data as DraftSnapshot[]
 }
 
-export async function getArticleStats(): Promise<
-  Array<Pick<Article, 'id' | 'created_at' | 'updated_at' | 'status' | 'word_count' | 'image_count'>>
-> {
+export async function getWritingActivity(): Promise<WritingActivity[]> {
   const { data, error } = await supabase
-    .from('articles')
-    .select('id, created_at, updated_at, status, word_count, image_count')
+    .from('writing_activity')
+    .select('*')
     .order('created_at', { ascending: false })
 
   if (error) throw error
-  return data as Array<Pick<Article, 'id' | 'created_at' | 'updated_at' | 'status' | 'word_count' | 'image_count'>>
+  return data as WritingActivity[]
 }
 
 export async function createDraftSnapshot(article: Article): Promise<DraftSnapshot> {
@@ -230,12 +312,30 @@ export function getContentStats(content: string) {
   return { wordCount, imageCount }
 }
 
+async function recordActivity(event: {
+  article_id: string | null
+  event_type: ActivityEventType
+  word_delta: number
+  image_delta: number
+  article_delta: number
+}) {
+  const { data: authData, error: authError } = await supabase.auth.getUser()
+  if (authError || !authData.user) return
+
+  const { error } = await supabase.from('writing_activity').insert({
+    user_id: authData.user.id,
+    ...event,
+  })
+  if (error) console.warn('Failed to record writing activity', error)
+}
+
 export async function writeAudit(
   action:
     | 'article_created'
     | 'article_updated'
     | 'article_archived'
     | 'article_restored'
+    | 'article_deleted'
     | 'draft_snapshotted'
     | 'image_uploaded'
     | 'image_deleted'

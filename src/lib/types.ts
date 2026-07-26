@@ -6,6 +6,7 @@ export type AuditAction =
   | 'article_updated'
   | 'article_archived'
   | 'article_restored'
+  | 'article_deleted'
   | 'draft_snapshotted'
   | 'image_uploaded'
   | 'image_deleted'
@@ -14,9 +15,12 @@ export type AuditAction =
   | 'font_uploaded'
   | 'signed_in'
 
+export type ActivityEventType = 'article_created' | 'article_updated' | 'article_archived' | 'article_restored'
+
 export interface Article {
   id: string
   user_id: string
+  folder_id: string | null
   title: string
   content: string
   status: ArticleStatus
@@ -24,6 +28,25 @@ export interface Article {
   image_count: number
   created_at: string
   updated_at: string
+}
+
+export interface DraftFolder {
+  id: string
+  user_id: string
+  name: string
+  created_at: string
+  updated_at: string
+}
+
+export interface WritingActivity {
+  id: string
+  user_id: string
+  article_id: string | null
+  event_type: ActivityEventType
+  word_delta: number
+  image_delta: number
+  article_delta: number
+  created_at: string
 }
 
 export interface DraftSnapshot {
@@ -102,6 +125,20 @@ export interface Database {
           updated_at?: string
         }
         Update: Partial<Omit<Article, 'id' | 'user_id' | 'created_at'>>
+      }
+      draft_folders: {
+        Row: DraftFolder
+        Insert: Omit<DraftFolder, 'id' | 'created_at' | 'updated_at'> & {
+          id?: string
+          created_at?: string
+          updated_at?: string
+        }
+        Update: Partial<Omit<DraftFolder, 'id' | 'user_id' | 'created_at'>>
+      }
+      writing_activity: {
+        Row: WritingActivity
+        Insert: Omit<WritingActivity, 'id' | 'created_at'> & { id?: string; created_at?: string }
+        Update: never
       }
       draft_snapshots: {
         Row: DraftSnapshot
