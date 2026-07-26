@@ -34,6 +34,12 @@ interface FolderArticleRow {
   depth: number
 }
 
+interface FolderOption {
+  id: string
+  name: string
+  depth: number
+}
+
 interface PendingDelete {
   folder: DraftFolder
   title: string
@@ -54,6 +60,7 @@ const editingItem = ref<{ type: 'folder' | 'article'; id: string } | null>(null)
 const editingName = ref('')
 const pendingDelete = ref<PendingDelete | null>(null)
 const pointerDrag = ref<{ articleId: string; startX: number; startY: number; active: boolean } | null>(null)
+const dragTargetFolder = ref<string | null | undefined>(undefined)
 
 const currentFolder = computed(() => folders.value.find((folder) => folder.id === selectedFolder.value) ?? null)
 const currentFolderName = computed(() => currentFolder.value?.name ?? 'Archive')
@@ -66,6 +73,7 @@ const visibleArticles = computed(() => {
   })
 })
 const treeRows = computed(() => flattenTree(null, 0))
+const folderOptions = computed(() => flattenFolderOptions(null, 0))
 
 async function load() {
   loading.value = true
@@ -165,6 +173,7 @@ async function commitRename() {
 }
 
 async function move(article: Article, folderId: string | null) {
+  if (article.folder_id === folderId) return
   await moveArticleToFolder(article.id, folderId)
   await load()
 }
@@ -182,6 +191,13 @@ function flattenTree(parentId: string | null, depth: number): TreeRow[] {
     .sort((a, b) => a.title.localeCompare(b.title))
     .map<TreeRow>((article) => ({ type: 'article', article, depth }))
   return [...folderRows, ...articleRows]
+}
+
+function flattenFolderOptions(parentId: string | null, depth: number): FolderOption[] {
+  return folders.value
+    .filter((folder) => folder.parent_id === parentId)
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .flatMap((folder) => [{ id: folder.id, name: folder.name, depth }, ...flattenFolderOptions(folder.id, depth + 1)])
 }
 
 function folderArticleCount(folderId: string) {
@@ -212,6 +228,17 @@ function toggleFolder(folderId: string) {
 function dragArticle(event: DragEvent, article: Article) {
   event.dataTransfer?.setData('text/plain', article.id)
   event.dataTransfer?.setData('application/x-wrtool-article', article.id)
+}
+
+function markDragTarget(folderId: string | null) {
+  dragTargetFolder.value = folderId
+}
+
+async function endArticleDrag(article: Article) {
+  const folderId = dragTargetFolder.value
+  dragTargetFolder.value = undefined
+  if (folderId === undefined) return
+  await move(article, folderId)
 }
 
 function startPointerDrag(event: PointerEvent, article: Article) {
@@ -257,9 +284,15 @@ function rowDepth(row: FolderArticleRow) {
 }
 
 async function dropArticle(event: DragEvent, folderId: string | null) {
+  dragTargetFolder.value = undefined
   const articleId = event.dataTransfer?.getData('application/x-wrtool-article') || event.dataTransfer?.getData('text/plain')
   const article = articles.value.find((item) => item.id === articleId)
   if (!article) return
+  await move(article, folderId)
+}
+
+async function moveFromSelect(article: Article, event: Event) {
+  const folderId = (event.target as HTMLSelectElement).value || null
   await move(article, folderId)
 }
 
@@ -293,7 +326,8 @@ onUnmounted(cleanupPointerDrag)
             class="tree-row folder-row"
             :class="{ active: selectedFolder === null }"
             data-folder-drop=""
-            @dragover.prevent
+            @dragenter.prevent="markDragTarget(null)"
+            @dragover.prevent="markDragTarget(null)"
             @drop.prevent="dropArticle($event, null)"
           >
             <button type="button" class="tree-main" @click="selectedFolder = null">
@@ -309,7 +343,8 @@ onUnmounted(cleanupPointerDrag)
               :class="{ active: selectedFolder === row.folder.id }"
               :style="{ paddingLeft: rowDepth(row) }"
               :data-folder-drop="row.folder.id"
-              @dragover.prevent
+              @dragenter.prevent="markDragTarget(row.folder.id)"
+              @dragover.prevent="markDragTarget(row.folder.id)"
               @drop.prevent="dropArticle($event, row.folder.id)"
             >
               <button
@@ -362,6 +397,7 @@ onUnmounted(cleanupPointerDrag)
               :style="{ paddingLeft: rowDepth({ ...row, depth: row.depth + 1 }) }"
               draggable="true"
               @dragstart="dragArticle($event, row.article)"
+              @dragend="endArticleDrag(row.article)"
               @pointerdown="startPointerDrag($event, row.article)"
             >
               <div class="tree-main" @click="!isEditing('article', row.article.id) && router.push(`/articles/${row.article.id}`)">
@@ -408,6 +444,7 @@ onUnmounted(cleanupPointerDrag)
             class="row"
             draggable="true"
             @dragstart="dragArticle($event, article)"
+            @dragend="endArticleDrag(article)"
             @pointerdown="startPointerDrag($event, article)"
           >
             <div>
@@ -415,6 +452,15 @@ onUnmounted(cleanupPointerDrag)
               <p>Archived {{ new Date(article.updated_at).toLocaleString() }}</p>
             </div>
             <div class="row-actions">
+              <label class="move-control">
+                <span>Move</span>
+                <select :value="article.folder_id ?? ''" @change="moveFromSelect(article, $event)">
+                  <option value="">All archive</option>
+                  <option v-for="folder in folderOptions" :key="folder.id" :value="folder.id">
+                    {{ `${'  '.repeat(folder.depth)}${folder.name}` }}
+                  </option>
+                </select>
+              </label>
               <RouterLink class="icon-link" :to="`/articles/${article.id}`" title="Edit"><Edit3 :size="18" /></RouterLink>
               <button type="button" title="Restore" @click="restore(article.id)"><RotateCcw :size="18" /></button>
             </div>
@@ -690,6 +736,24 @@ small {
   gap: 8px;
 }
 
+.move-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.move-control select {
+  max-width: 160px;
+  min-height: 38px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 0 28px 0 10px;
+}
+
 .icon-link {
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -797,7 +861,16 @@ small {
 
   .row-actions {
     width: 100%;
-    justify-content: flex-end;
+    justify-content: space-between;
+  }
+
+  .move-control {
+    flex: 1 1 auto;
+  }
+
+  .move-control select {
+    max-width: none;
+    width: 100%;
   }
 }
 </style>
