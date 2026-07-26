@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { FileText, Image, PencilLine } from 'lucide-vue-next'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 
 import AppShell from '@/components/AppShell.vue'
 import { getWritingActivity } from '@/lib/articles'
@@ -26,6 +26,7 @@ interface DayCell extends StatRow {
 
 const activities = ref<WritingActivity[]>([])
 const selectedYear = ref(new Date().getFullYear())
+const selectedDayKey = ref('')
 
 const availableYears = computed(() => {
   const years = new Set([new Date().getFullYear()])
@@ -46,6 +47,7 @@ const dailyRows = computed(() => buildRows('day'))
 const monthlyRows = computed(() => buildRows('month'))
 const yearlyRows = computed(() => buildRows('year'))
 const heatmapWeeks = computed(() => buildHeatmap())
+const selectedDay = computed(() => heatmapWeeks.value.flat().find((day) => day.dateKey === selectedDayKey.value) ?? null)
 const heatmapColumnStyle = computed(() => ({ '--week-count': heatmapWeeks.value.length }))
 const heatmapTotal = computed(() => heatmapWeeks.value.flat().filter((day) => day.events > 0).length)
 const monthLabels = computed(() => {
@@ -65,7 +67,10 @@ const monthLabels = computed(() => {
 onMounted(async () => {
   activities.value = await getWritingActivity()
   selectedYear.value = availableYears.value[0] ?? new Date().getFullYear()
+  selectLatestActiveDay()
 })
+
+watch(selectedYear, () => selectLatestActiveDay())
 
 function buildRows(unit: 'day' | 'month' | 'year') {
   const map = new Map<string, StatRow>()
@@ -164,6 +169,19 @@ function addDays(date: Date, days: number) {
 function dayTitle(day: DayCell) {
   return `${day.dateKey}: ${day.events} events, ${day.words >= 0 ? '+' : ''}${day.words} words, ${day.images >= 0 ? '+' : ''}${day.images} images, ${day.created} created, ${day.updated} updated, ${day.archived} archived, ${day.restored} restored`
 }
+
+function selectDay(day: DayCell) {
+  selectedDayKey.value = day.dateKey
+}
+
+function selectLatestActiveDay() {
+  const latest = dailyRows.value.find((row) => row.events > 0)
+  selectedDayKey.value = latest?.key ?? formatKey(new Date(selectedYear.value, 0, 1), 'day')
+}
+
+function signed(value: number) {
+  return value > 0 ? `+${value}` : String(value)
+}
 </script>
 
 <template>
@@ -214,12 +232,34 @@ function dayTitle(day: DayCell) {
                 v-for="day in week"
                 :key="day.dateKey"
                 class="day"
+                :class="{ selected: selectedDayKey === day.dateKey }"
                 :data-level="day.level"
-                :title="dayTitle(day)"
+                role="button"
+                tabindex="0"
+                :aria-label="dayTitle(day)"
+                @click="selectDay(day)"
+                @focus="selectDay(day)"
+                @mouseenter="selectDay(day)"
+                @keydown.enter.prevent="selectDay(day)"
               ></span>
             </div>
           </div>
         </div>
+        <aside v-if="selectedDay" class="activity-detail">
+          <div>
+            <span>Selected day</span>
+            <strong>{{ selectedDay.dateKey }}</strong>
+          </div>
+          <dl>
+            <div><dt>Events</dt><dd>{{ selectedDay.events }}</dd></div>
+            <div><dt>Words</dt><dd>{{ signed(selectedDay.words) }}</dd></div>
+            <div><dt>Images</dt><dd>{{ signed(selectedDay.images) }}</dd></div>
+            <div><dt>Created</dt><dd>{{ selectedDay.created }}</dd></div>
+            <div><dt>Updated</dt><dd>{{ selectedDay.updated }}</dd></div>
+            <div><dt>Archived</dt><dd>{{ selectedDay.archived }}</dd></div>
+            <div><dt>Restored</dt><dd>{{ selectedDay.restored }}</dd></div>
+          </dl>
+        </aside>
       </section>
 
       <aside class="year-filter" aria-label="Select statistics year">
@@ -478,6 +518,53 @@ small {
   background: var(--surface-alt);
 }
 
+.day {
+  cursor: pointer;
+}
+
+.day:focus-visible,
+.day.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.activity-detail {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: 16px;
+  margin-top: 16px;
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+
+.activity-detail span,
+.activity-detail dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.activity-detail strong {
+  display: block;
+  margin-top: 3px;
+  font-size: 18px;
+}
+
+.activity-detail dl {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.activity-detail div {
+  min-width: 0;
+}
+
+.activity-detail dd {
+  margin: 3px 0 0;
+  font-weight: 700;
+}
+
 [data-level='1'] {
   background: #b8e6c7;
 }
@@ -641,6 +728,14 @@ th {
   .legend i {
     width: 8px;
     height: 8px;
+  }
+
+  .activity-detail {
+    grid-template-columns: 1fr;
+  }
+
+  .activity-detail dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .grid {

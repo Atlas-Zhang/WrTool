@@ -1,18 +1,41 @@
 <script setup lang="ts">
-import { Edit3, RotateCcw } from 'lucide-vue-next'
-import { onMounted, ref } from 'vue'
+import { ChevronRight, Edit3, FileText, Folder, FolderPlus, RotateCcw, Search } from 'lucide-vue-next'
+import { computed, onMounted, ref } from 'vue'
 
 import AppShell from '@/components/AppShell.vue'
-import { listArticles, listFolders, moveArticleToFolder, restoreArticle } from '@/lib/articles'
+import { createFolder, listArticles, listFolders, moveArticleToFolder, restoreArticle } from '@/lib/articles'
+import { user } from '@/lib/auth'
 import type { Article, DraftFolder } from '@/lib/types'
+
+interface FolderRow {
+  folder: DraftFolder
+  depth: number
+}
 
 const articles = ref<Article[]>([])
 const folders = ref<DraftFolder[]>([])
 const loading = ref(true)
+const selectedFolder = ref<string | null>(null)
+const query = ref('')
+const folderName = ref('')
+const expanded = ref<Set<string>>(new Set())
+
+const currentFolder = computed(() => folders.value.find((folder) => folder.id === selectedFolder.value) ?? null)
+const currentFolderName = computed(() => currentFolder.value?.name ?? 'Archive')
+const visibleArticles = computed(() => {
+  const needle = query.value.trim().toLowerCase()
+  return articles.value.filter((article) => {
+    const inFolder = selectedFolder.value ? article.folder_id === selectedFolder.value : true
+    const matches = !needle || `${article.title} ${article.content}`.toLowerCase().includes(needle)
+    return inFolder && matches
+  })
+})
+const folderRows = computed(() => flattenFolders(null, 0))
 
 async function load() {
   loading.value = true
   ;[articles.value, folders.value] = await Promise.all([listArticles('archived'), listFolders()])
+  expanded.value = new Set([...expanded.value, ...folders.value.filter((folder) => !folder.parent_id).map((folder) => folder.id)])
   loading.value = false
 }
 
@@ -21,9 +44,55 @@ async function restore(id: string) {
   await load()
 }
 
-async function move(article: Article, value: string) {
-  await moveArticleToFolder(article.id, value || null)
+async function addFolder() {
+  if (!user.value || !folderName.value.trim()) return
+  const folder = await createFolder(user.value.id, folderName.value, selectedFolder.value)
+  folderName.value = ''
+  selectedFolder.value = folder.id
+  expanded.value.add(folder.id)
+  if (folder.parent_id) expanded.value.add(folder.parent_id)
   await load()
+}
+
+async function move(article: Article, folderId: string | null) {
+  await moveArticleToFolder(article.id, folderId)
+  await load()
+}
+
+function flattenFolders(parentId: string | null, depth: number): FolderRow[] {
+  return folders.value
+    .filter((folder) => folder.parent_id === parentId)
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .flatMap((folder) => {
+      const row = { folder, depth }
+      return expanded.value.has(folder.id) ? [row, ...flattenFolders(folder.id, depth + 1)] : [row]
+    })
+}
+
+function folderArticleCount(folderId: string) {
+  return articles.value.filter((article) => article.folder_id === folderId).length
+}
+
+function hasChildren(folderId: string) {
+  return folders.value.some((folder) => folder.parent_id === folderId)
+}
+
+function toggleFolder(folderId: string) {
+  const next = new Set(expanded.value)
+  if (next.has(folderId)) next.delete(folderId)
+  else next.add(folderId)
+  expanded.value = next
+}
+
+function dragArticle(event: DragEvent, article: Article) {
+  event.dataTransfer?.setData('application/x-wrtool-article', article.id)
+}
+
+async function dropArticle(event: DragEvent, folderId: string | null) {
+  const articleId = event.dataTransfer?.getData('application/x-wrtool-article')
+  const article = articles.value.find((item) => item.id === articleId)
+  if (!article) return
+  await move(article, folderId)
 }
 
 onMounted(load)
@@ -31,37 +100,122 @@ onMounted(load)
 
 <template>
   <AppShell>
-    <header class="toolbar">
-      <div>
-        <h1>Archive</h1>
-        <p>{{ articles.length }} archived articles</p>
-      </div>
-    </header>
-    <section v-if="loading" class="empty">Loading archive...</section>
-    <section v-else-if="articles.length === 0" class="empty">Archive is empty.</section>
-    <section v-else class="list">
-      <article v-for="article in articles" :key="article.id" class="row">
-        <div>
-          <h2>{{ article.title || 'Untitled' }}</h2>
-          <p>Archived {{ new Date(article.updated_at).toLocaleString() }}</p>
-        </div>
-        <div class="row-actions">
-          <select :value="article.folder_id ?? ''" title="Move folder" @change="move(article, ($event.target as HTMLSelectElement).value)">
-            <option value="">No folder</option>
-            <option v-for="folder in folders" :key="folder.id" :value="folder.id">{{ folder.name }}</option>
-          </select>
-          <RouterLink class="icon-link" :to="`/articles/${article.id}`" title="Edit"><Edit3 :size="18" /></RouterLink>
-          <button type="button" title="Restore" @click="restore(article.id)"><RotateCcw :size="18" /></button>
-        </div>
-      </article>
+    <section class="page">
+      <aside class="explorer">
+        <header>
+          <h2>Files</h2>
+          <button type="button" title="New folder in current folder" :disabled="!folderName.trim()" @click="addFolder">
+            <FolderPlus :size="17" />
+          </button>
+        </header>
+        <label class="search">
+          <Search :size="16" />
+          <input v-model="query" placeholder="Search archive" />
+        </label>
+        <form class="new-folder" @submit.prevent="addFolder">
+          <input v-model="folderName" placeholder="New folder" />
+        </form>
+        <nav class="tree" aria-label="Archive folders">
+          <button
+            type="button"
+            class="tree-row"
+            :class="{ active: selectedFolder === null }"
+            @click="selectedFolder = null"
+            @dragover.prevent
+            @drop.prevent="dropArticle($event, null)"
+          >
+            <FileText :size="17" />
+            <span>All archive</span>
+            <small>{{ articles.length }}</small>
+          </button>
+          <button
+            v-for="row in folderRows"
+            :key="row.folder.id"
+            type="button"
+            class="tree-row"
+            :class="{ active: selectedFolder === row.folder.id }"
+            :style="{ paddingLeft: `${10 + row.depth * 18}px` }"
+            @click="selectedFolder = row.folder.id"
+            @dragover.prevent
+            @drop.prevent="dropArticle($event, row.folder.id)"
+          >
+            <ChevronRight
+              v-if="hasChildren(row.folder.id)"
+              :size="15"
+              class="chevron"
+              :class="{ open: expanded.has(row.folder.id) }"
+              @click.stop="toggleFolder(row.folder.id)"
+            />
+            <span v-else class="chevron-space"></span>
+            <Folder :size="17" />
+            <span>{{ row.folder.name }}</span>
+            <small>{{ folderArticleCount(row.folder.id) }}</small>
+          </button>
+        </nav>
+      </aside>
+
+      <main class="content-panel">
+        <header class="toolbar">
+          <div>
+            <h1>{{ currentFolderName }}</h1>
+            <p>{{ visibleArticles.length }} archived shown · {{ articles.length }} total</p>
+          </div>
+        </header>
+        <section v-if="loading" class="empty">Loading archive...</section>
+        <section v-else-if="articles.length === 0" class="empty">Archive is empty.</section>
+        <section v-else class="list">
+          <article v-for="article in visibleArticles" :key="article.id" class="row" draggable="true" @dragstart="dragArticle($event, article)">
+            <div>
+              <h2>{{ article.title || 'Untitled' }}</h2>
+              <p>Archived {{ new Date(article.updated_at).toLocaleString() }}</p>
+            </div>
+            <div class="row-actions">
+              <RouterLink class="icon-link" :to="`/articles/${article.id}`" title="Edit"><Edit3 :size="18" /></RouterLink>
+              <button type="button" title="Restore" @click="restore(article.id)"><RotateCcw :size="18" /></button>
+            </div>
+          </article>
+          <section v-if="visibleArticles.length === 0" class="empty">No archived articles in this folder.</section>
+        </section>
+      </main>
     </section>
   </AppShell>
 </template>
 
 <style scoped>
+.page {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  gap: 22px;
+}
+
+.explorer,
+.row,
+.empty {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.explorer {
+  position: sticky;
+  top: 24px;
+  align-self: start;
+  padding: 14px;
+}
+
+.explorer header,
+.toolbar,
+.row,
+.row-actions,
+.tree-row {
+  display: flex;
+  align-items: center;
+}
+
+.explorer header,
 .toolbar {
-  max-width: 900px;
-  margin: 0 auto 26px;
+  justify-content: space-between;
+  gap: 16px;
 }
 
 h1,
@@ -71,32 +225,117 @@ p {
 }
 
 h1 {
-  font-size: clamp(34px, 6vw, 54px);
+  font-size: clamp(32px, 5vw, 54px);
   line-height: 1;
 }
 
-p {
+.explorer h2 {
+  font-size: 18px;
+}
+
+p,
+small {
   color: var(--muted);
+}
+
+.search,
+.new-folder input {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-soft);
+  padding: 9px 10px;
+}
+
+.search input,
+.new-folder input {
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  outline: 0;
+}
+
+.new-folder input {
+  display: block;
+}
+
+.tree {
+  display: grid;
+  gap: 3px;
+  margin-top: 14px;
+}
+
+.tree-row {
+  width: 100%;
+  min-height: 34px;
+  justify-content: start;
+  gap: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 6px 8px;
+  text-align: left;
+}
+
+.tree-row.active,
+.tree-row:hover {
+  background: var(--surface-alt);
+  color: var(--text);
+}
+
+.tree-row span:nth-last-child(2) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-row small {
+  margin-left: auto;
+}
+
+.chevron {
+  transition: transform 0.14s ease;
+}
+
+.chevron.open {
+  transform: rotate(90deg);
+}
+
+.chevron-space {
+  width: 15px;
+}
+
+.toolbar {
+  margin-bottom: 22px;
+}
+
+.explorer header button,
+.row-actions button,
+.icon-link {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
 }
 
 .list {
   display: grid;
-  max-width: 900px;
   gap: 12px;
-  margin: 0 auto;
 }
 
 .row,
 .empty {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
   padding: 18px 20px;
 }
 
 .row {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
   gap: 16px;
 }
@@ -106,45 +345,32 @@ p {
   font-size: 20px;
 }
 
-.row button {
-  display: grid;
-  width: 42px;
-  height: 42px;
-  place-items: center;
-}
-
 .row-actions {
-  display: flex;
-  align-items: center;
   gap: 8px;
 }
 
-.row-actions select {
-  min-height: 42px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--text);
-  padding: 8px 10px;
-}
-
 .icon-link {
-  display: grid;
-  width: 42px;
-  height: 42px;
-  place-items: center;
   border: 1px solid var(--border);
   border-radius: 6px;
   text-decoration: none;
 }
 
 .empty {
-  max-width: 900px;
-  margin: 0 auto;
   color: var(--muted);
 }
 
+@media (max-width: 860px) {
+  .page {
+    grid-template-columns: 1fr;
+  }
+
+  .explorer {
+    position: static;
+  }
+}
+
 @media (max-width: 560px) {
+  .toolbar,
   .row {
     align-items: stretch;
     flex-direction: column;
@@ -152,10 +378,7 @@ p {
 
   .row-actions {
     width: 100%;
-  }
-
-  .row-actions select {
-    flex: 1;
+    justify-content: flex-end;
   }
 }
 </style>

@@ -34,10 +34,10 @@ export async function listFolders(): Promise<DraftFolder[]> {
   return data as DraftFolder[]
 }
 
-export async function createFolder(userId: string, name: string): Promise<DraftFolder> {
+export async function createFolder(userId: string, name: string, parentId: string | null = null): Promise<DraftFolder> {
   const { data, error } = await supabase
     .from('draft_folders')
-    .insert({ user_id: userId, name: name.trim() || 'Untitled folder' })
+    .insert({ user_id: userId, parent_id: parentId, name: name.trim() || 'Untitled folder' })
     .select('*')
     .single()
 
@@ -63,10 +63,10 @@ export async function getArticle(id: string): Promise<Article> {
   return data as Article
 }
 
-export async function createArticle(userId: string): Promise<Article> {
+export async function createArticle(userId: string, folderId: string | null = null): Promise<Article> {
   const article = {
     user_id: userId,
-    folder_id: null,
+    folder_id: folderId,
     title: 'Untitled',
     content: emptyDoc,
     status: 'draft' as const,

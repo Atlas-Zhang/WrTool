@@ -40,7 +40,7 @@ Build a private writing website deployed as a static Vue app on GitHub Pages, wi
 - Article list, archive list, image gallery, live Markdown editor, outline, focus/typewriter modes, Markdown source mode, daily/monthly/yearly statistics, year-filtered heatmap, and theme settings.
 - Image insertion supports local files, camera capture, gallery reuse, and clipboard paste uploads.
 - Writing statistics use immutable `writing_activity` rows; heatmap days must not be recomputed from mutable article `updated_at`.
-- Draft folders are supported for draft/archive organization; drafts can be deleted, archived articles remain editable/restorable.
+- Draft folders are nested and shown as a file tree for draft/archive organization; drafts can be deleted, archived articles remain editable/restorable, and articles can be moved by drag-and-drop.
 - Automatic debounced draft persistence with low-frequency background snapshots.
 - Active edits are buffered immediately in `localStorage`; remote autosave must not overwrite local title/content while the user is still typing.
 
