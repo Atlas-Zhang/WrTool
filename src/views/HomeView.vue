@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ChevronRight, Edit3, FileText, Folder, FolderPlus, Plus, Search, Trash2 } from 'lucide-vue-next'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import AppShell from '@/components/AppShell.vue'
@@ -51,6 +51,7 @@ const renamingId = ref('')
 const editingItem = ref<{ type: 'folder' | 'article'; id: string } | null>(null)
 const editingName = ref('')
 const pendingDelete = ref<PendingDelete | null>(null)
+const pointerDrag = ref<{ articleId: string; startX: number; startY: number; active: boolean } | null>(null)
 const selectedFolder = ref<string | null>(null)
 const query = ref('')
 const expanded = ref<Set<string>>(new Set())
@@ -239,6 +240,44 @@ function dragArticle(event: DragEvent, article: Article) {
   event.dataTransfer?.setData('application/x-wrtool-article', article.id)
 }
 
+function startPointerDrag(event: PointerEvent, article: Article) {
+  if ((event.target as HTMLElement).closest('button, input, a')) return
+  pointerDrag.value = { articleId: article.id, startX: event.clientX, startY: event.clientY, active: false }
+  window.addEventListener('pointermove', trackPointerDrag)
+  window.addEventListener('pointerup', finishPointerDrag, { once: true })
+  window.addEventListener('pointercancel', cancelPointerDrag, { once: true })
+}
+
+function trackPointerDrag(event: PointerEvent) {
+  const drag = pointerDrag.value
+  if (!drag) return
+  const moved = Math.abs(event.clientX - drag.startX) + Math.abs(event.clientY - drag.startY)
+  if (moved > 10) drag.active = true
+}
+
+async function finishPointerDrag(event: PointerEvent) {
+  const drag = pointerDrag.value
+  cleanupPointerDrag()
+  if (!drag?.active) return
+  const target = document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null
+  const dropTarget = target?.closest<HTMLElement>('[data-folder-drop]')
+  if (!dropTarget) return
+  const article = articles.value.find((item) => item.id === drag.articleId)
+  if (!article) return
+  await move(article, dropTarget.dataset.folderDrop || null)
+}
+
+function cancelPointerDrag() {
+  cleanupPointerDrag()
+}
+
+function cleanupPointerDrag() {
+  pointerDrag.value = null
+  window.removeEventListener('pointermove', trackPointerDrag)
+  window.removeEventListener('pointerup', finishPointerDrag)
+  window.removeEventListener('pointercancel', cancelPointerDrag)
+}
+
 function rowDepth(row: FolderArticleRow) {
   return `${10 + row.depth * 18}px`
 }
@@ -251,6 +290,7 @@ async function dropArticle(event: DragEvent, folderId: string | null) {
 }
 
 onMounted(load)
+onUnmounted(cleanupPointerDrag)
 </script>
 
 <template>
@@ -278,6 +318,7 @@ onMounted(load)
           <div
             class="tree-row folder-row"
             :class="{ active: selectedFolder === null }"
+            data-folder-drop=""
             @dragover.prevent
             @drop.prevent="dropArticle($event, null)"
           >
@@ -293,6 +334,7 @@ onMounted(load)
               class="tree-row folder-row"
               :class="{ active: selectedFolder === row.folder.id }"
               :style="{ paddingLeft: rowDepth(row) }"
+              :data-folder-drop="row.folder.id"
               @dragover.prevent
               @drop.prevent="dropArticle($event, row.folder.id)"
             >
@@ -346,6 +388,7 @@ onMounted(load)
               :style="{ paddingLeft: rowDepth({ ...row, depth: row.depth + 1 }) }"
               draggable="true"
               @dragstart="dragArticle($event, row.article)"
+              @pointerdown="startPointerDrag($event, row.article)"
             >
               <div class="tree-main" @click="!isEditing('article', row.article.id) && router.push(`/articles/${row.article.id}`)">
                 <FileText :size="15" />
@@ -387,7 +430,14 @@ onMounted(load)
         <section v-if="loading" class="empty">Loading articles...</section>
         <section v-else-if="articles.length === 0" class="empty">No drafts yet.</section>
         <section v-else class="list">
-          <article v-for="article in visibleArticles" :key="article.id" class="row" draggable="true" @dragstart="dragArticle($event, article)">
+          <article
+            v-for="article in visibleArticles"
+            :key="article.id"
+            class="row"
+            draggable="true"
+            @dragstart="dragArticle($event, article)"
+            @pointerdown="startPointerDrag($event, article)"
+          >
             <RouterLink :to="`/articles/${article.id}`">
               <h2>{{ article.title || 'Untitled' }}</h2>
               <p>Updated {{ new Date(article.updated_at).toLocaleString() }}</p>
@@ -615,6 +665,7 @@ small {
   gap: 7px;
   padding-top: 7px;
   padding-bottom: 7px;
+  touch-action: pan-y;
 }
 
 .chevron {
@@ -657,6 +708,7 @@ small {
   justify-content: space-between;
   gap: 16px;
   min-width: 0;
+  touch-action: pan-y;
 }
 
 .row a {
