@@ -44,6 +44,8 @@ const folderName = ref('')
 const expanded = ref<Set<string>>(new Set())
 const deletingFolderId = ref('')
 const renamingId = ref('')
+const editingItem = ref<{ type: 'folder' | 'article'; id: string } | null>(null)
+const editingName = ref('')
 
 const currentFolder = computed(() => folders.value.find((folder) => folder.id === selectedFolder.value) ?? null)
 const currentFolderName = computed(() => currentFolder.value?.name ?? 'Archive')
@@ -97,26 +99,46 @@ async function removeFolder(folder: DraftFolder) {
   }
 }
 
-async function renameFolder(folder: DraftFolder) {
-  if (renamingId.value) return
-  const nextName = window.prompt('Rename folder', folder.name)?.trim()
-  if (!nextName || nextName === folder.name) return
-  renamingId.value = folder.id
-  try {
-    await updateFolderName(folder.id, nextName)
-    await load()
-  } finally {
-    renamingId.value = ''
-  }
+function startRenameFolder(folder: DraftFolder) {
+  editingItem.value = { type: 'folder', id: folder.id }
+  editingName.value = folder.name
 }
 
-async function renameArticle(article: Article) {
+function startRenameArticle(article: Article) {
+  editingItem.value = { type: 'article', id: article.id }
+  editingName.value = article.title || 'Untitled'
+}
+
+function cancelRename() {
+  editingItem.value = null
+  editingName.value = ''
+}
+
+function isEditing(type: 'folder' | 'article', id: string) {
+  return editingItem.value?.type === type && editingItem.value.id === id
+}
+
+async function commitRename() {
+  const target = editingItem.value
+  const nextName = editingName.value.trim()
+  if (!target || !nextName) {
+    cancelRename()
+    return
+  }
   if (renamingId.value) return
-  const nextTitle = window.prompt('Rename archived article', article.title || 'Untitled')?.trim()
-  if (!nextTitle || nextTitle === article.title) return
-  renamingId.value = article.id
+  const current =
+    target.type === 'folder'
+      ? folders.value.find((folder) => folder.id === target.id)?.name
+      : articles.value.find((article) => article.id === target.id)?.title
+  if (nextName === current) {
+    cancelRename()
+    return
+  }
+  renamingId.value = target.id
   try {
-    await renameArticleTitle(article.id, nextTitle)
+    if (target.type === 'folder') await updateFolderName(target.id, nextName)
+    else await renameArticleTitle(target.id, nextName)
+    cancelRename()
     await load()
   } finally {
     renamingId.value = ''
@@ -239,17 +261,27 @@ onMounted(load)
                 <ChevronRight :size="15" class="chevron" :class="{ open: expanded.has(row.folder.id) }" />
               </button>
               <span v-else class="chevron-space"></span>
-              <button type="button" class="tree-main" @click="selectedFolder = row.folder.id">
+              <div class="tree-main" @click="!isEditing('folder', row.folder.id) && (selectedFolder = row.folder.id)">
                 <Folder :size="17" />
-                <span>{{ row.folder.name }}</span>
+                <input
+                  v-if="isEditing('folder', row.folder.id)"
+                  v-model="editingName"
+                  class="tree-name-input"
+                  autofocus
+                  @click.stop
+                  @keydown.enter.prevent="commitRename"
+                  @keydown.esc.prevent="cancelRename"
+                  @blur="commitRename"
+                />
+                <span v-else>{{ row.folder.name }}</span>
                 <small>{{ folderArticleCount(row.folder.id) }}</small>
-              </button>
+              </div>
               <button
                 type="button"
                 class="tree-action"
                 title="Rename folder"
                 :disabled="renamingId === row.folder.id"
-                @click.stop="renameFolder(row.folder)"
+                @click.stop="startRenameFolder(row.folder)"
               >
                 <Edit3 :size="15" />
               </button>
@@ -270,16 +302,26 @@ onMounted(load)
               draggable="true"
               @dragstart="dragArticle($event, row.article)"
             >
-              <button type="button" class="tree-main" @click="router.push(`/articles/${row.article.id}`)">
+              <div class="tree-main" @click="!isEditing('article', row.article.id) && router.push(`/articles/${row.article.id}`)">
                 <FileText :size="15" />
-                <span>{{ row.article.title || 'Untitled' }}</span>
-              </button>
+                <input
+                  v-if="isEditing('article', row.article.id)"
+                  v-model="editingName"
+                  class="tree-name-input"
+                  autofocus
+                  @click.stop
+                  @keydown.enter.prevent="commitRename"
+                  @keydown.esc.prevent="cancelRename"
+                  @blur="commitRename"
+                />
+                <span v-else>{{ row.article.title || 'Untitled' }}</span>
+              </div>
               <button
                 type="button"
                 class="tree-action"
                 title="Rename archived article"
                 :disabled="renamingId === row.article.id"
-                @click.stop="renameArticle(row.article)"
+                @click.stop="startRenameArticle(row.article)"
               >
                 <Edit3 :size="15" />
               </button>
@@ -457,6 +499,7 @@ small {
   border: 0;
   background: transparent;
   color: inherit;
+  cursor: pointer;
   padding: 4px;
   text-align: left;
 }
@@ -467,6 +510,19 @@ small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.tree-name-input {
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--accent);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: text;
+  outline: 0;
+  padding: 1px 0;
 }
 
 .tree-main small {
