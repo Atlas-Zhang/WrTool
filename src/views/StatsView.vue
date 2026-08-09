@@ -74,6 +74,7 @@ watch(selectedYear, () => selectLatestActiveDay())
 
 function buildRows(unit: 'day' | 'month' | 'year') {
   const map = new Map<string, StatRow>()
+  const articleSets = new Map<string, Set<string>>()
   const source = unit === 'year' ? activities.value : selectedYearActivities.value
   for (const activity of source) {
     const date = new Date(activity.created_at)
@@ -81,7 +82,14 @@ function buildRows(unit: 'day' | 'month' | 'year') {
     const row =
       map.get(key) ?? { key, events: 0, articles: 0, words: 0, images: 0, created: 0, updated: 0, archived: 0, restored: 0 }
     row.events += 1
-    row.articles += activity.article_delta
+    if (activity.article_id) {
+      let articleSet = articleSets.get(key)
+      if (!articleSet) {
+        articleSet = new Set()
+        articleSets.set(key, articleSet)
+      }
+      articleSet.add(activity.article_id)
+    }
     row.words += activity.word_delta
     row.images += activity.image_delta
     if (activity.event_type === 'article_created') row.created += 1
@@ -90,6 +98,7 @@ function buildRows(unit: 'day' | 'month' | 'year') {
     if (activity.event_type === 'article_restored') row.restored += 1
     map.set(key, row)
   }
+  for (const [key, row] of map) row.articles = articleSets.get(key)?.size ?? 0
   return [...map.values()].sort((a, b) => b.key.localeCompare(a.key))
 }
 
