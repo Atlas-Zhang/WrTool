@@ -30,6 +30,7 @@ export interface Article {
   image_count: number
   created_at: string
   updated_at: string
+  deleted_at: string | null
 }
 
 export interface DraftFolder {
@@ -122,10 +123,11 @@ export interface Database {
     Tables: {
       articles: {
         Row: Article
-        Insert: Omit<Article, 'id' | 'created_at' | 'updated_at'> & {
+        Insert: Omit<Article, 'id' | 'created_at' | 'updated_at' | 'deleted_at'> & {
           id?: string
           created_at?: string
           updated_at?: string
+          deleted_at?: string | null
         }
         Update: Partial<Omit<Article, 'id' | 'user_id' | 'created_at'>>
       }

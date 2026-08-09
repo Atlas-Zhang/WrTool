@@ -20,6 +20,7 @@ Private writing app built with Vue 3, TypeScript, Markdown, and Supabase.
 - Live word and image counts in the editor.
 - Daily, monthly, and yearly writing activity statistics with immutable word/image/article deltas, GitHub-style heatmap detail panel, and year switching.
 - Tree-style draft folders for organizing drafts and archived articles, with drag-and-drop article moves.
+- Draft deletion is soft: deleted drafts move to a Trash view where they can be restored or permanently removed.
 - Per-user theme settings.
 - Persistent audit logs through a Supabase Edge Function with RLS table fallback.
 
@@ -27,7 +28,7 @@ Private writing app built with Vue 3, TypeScript, Markdown, and Supabase.
 
 1. Create a Supabase project.
 2. Enable GitHub and Google OAuth providers in Supabase Auth.
-3. Run the SQL migrations in `supabase/migrations`. For an existing database that already ran earlier migrations, also run `0002_markdown_editor_and_images.sql`, `0003_markdown_custom_css.sql`, `0004_markdown_style_templates_and_fonts.sql`, `0005_gallery_image_links.sql`, `0006_activity_and_folders.sql`, and `0007_nested_folders.sql`.
+3. Run the SQL migrations in `supabase/migrations`. For an existing database that already ran earlier migrations, also run `0002_markdown_editor_and_images.sql`, `0003_markdown_custom_css.sql`, `0004_markdown_style_templates_and_fonts.sql`, `0005_gallery_image_links.sql`, `0006_activity_and_folders.sql`, `0007_nested_folders.sql`, and `0008_soft_delete_articles.sql`.
 4. Copy `.env.example` to `.env` and fill:
 
 ```bash

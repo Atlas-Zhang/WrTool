@@ -45,6 +45,8 @@ const content = ref('')
 const status = ref('Loading...')
 const saving = ref(false)
 const uploading = ref(false)
+const deleted = ref(false)
+const loadError = ref('')
 const sourceMode = ref(false)
 const outlineOpen = ref(false)
 const focusMode = ref(false)
@@ -77,20 +79,29 @@ const outline = computed<OutlineItem[]>(() => {
 const backTarget = computed(() => (article.value?.status === 'archived' ? '/archive' : '/'))
 
 async function load() {
-  const loaded = await getArticle(String(route.params.id))
-  const localDraft = readLocalDraft(loaded.id)
-  article.value = loaded
-  if (localDraft && localDraft.updatedAt > new Date(loaded.updated_at).getTime()) {
-    title.value = localDraft.title
-    content.value = localDraft.content
-    status.value = 'Recovered local draft'
-  } else {
-    title.value = loaded.title
-    content.value = loaded.content
-    writeLocalDraft(loaded.id)
-    status.value = 'Saved'
+  try {
+    const loaded = await getArticle(String(route.params.id))
+    article.value = loaded
+    deleted.value = Boolean(loaded.deleted_at)
+    loadingDraft = false
+    if (deleted.value) {
+      status.value = 'Deleted'
+      return
+    }
+    const localDraft = readLocalDraft(loaded.id)
+    if (localDraft && localDraft.updatedAt > new Date(loaded.updated_at).getTime()) {
+      title.value = localDraft.title
+      content.value = localDraft.content
+      status.value = 'Recovered local draft'
+    } else {
+      title.value = loaded.title
+      content.value = loaded.content
+      writeLocalDraft(loaded.id)
+      status.value = 'Saved'
+    }
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : 'Failed to load article'
   }
-  loadingDraft = false
 }
 
 function scheduleSave() {
@@ -109,7 +120,7 @@ function scheduleSnapshot() {
 }
 
 async function persist() {
-  if (!article.value || saving.value) return
+  if (!article.value || saving.value || deleted.value) return
   saving.value = true
   status.value = 'Saving...'
   const articleId = article.value.id
@@ -135,15 +146,16 @@ async function persist() {
 }
 
 async function snapshot() {
-  if (!article.value) return
+  if (!article.value || deleted.value) return
   await persist()
-  if (!article.value) return
+  if (!article.value || deleted.value) return
   await createDraftSnapshot(article.value)
 }
 
 async function archiveCurrent() {
-  if (!article.value) return
+  if (!article.value || deleted.value) return
   await persist()
+  if (!article.value || deleted.value) return
   await archiveArticle(article.value.id)
   await router.push('/')
 }
@@ -307,7 +319,7 @@ function scrollToHeading(item: OutlineItem) {
 }
 
 watch([title, content], () => {
-  if (loadingDraft || !article.value) return
+  if (loadingDraft || !article.value || deleted.value) return
   writeLocalDraft(article.value.id)
   if (saving.value) {
     remoteSaveQueued = true
@@ -321,7 +333,7 @@ onMounted(load)
 onBeforeUnmount(() => {
   window.clearTimeout(saveTimer)
   window.clearTimeout(snapshotTimer)
-  if (article.value) writeLocalDraft(article.value.id)
+  if (article.value && !deleted.value) writeLocalDraft(article.value.id)
 })
 
 function draftKey(articleId: string) {
@@ -352,7 +364,20 @@ function writeLocalDraft(articleId: string, updatedAt = Date.now()) {
 
 <template>
   <AppShell>
-    <section class="editor-shell" :class="{ focused: focusMode, typewriter: typewriterMode, 'outline-open': outlineOpen }">
+    <section v-if="loadError" class="deleted-state">
+      <h1>Could not load article</h1>
+      <p>{{ loadError }}</p>
+      <RouterLink to="/">Back to drafts</RouterLink>
+    </section>
+    <section v-else-if="deleted" class="deleted-state">
+      <h1>This draft was deleted</h1>
+      <p>It was moved to the trash. You can restore it there or remove it permanently.</p>
+      <div class="deleted-actions">
+        <RouterLink to="/trash">Open Trash</RouterLink>
+        <RouterLink to="/">Back to drafts</RouterLink>
+      </div>
+    </section>
+    <section v-else class="editor-shell" :class="{ focused: focusMode, typewriter: typewriterMode, 'outline-open': outlineOpen }">
       <aside class="outline" aria-label="Document outline">
         <div class="outline-title">Outline</div>
         <button v-for="item in outline" :key="item.id" type="button" :style="{ paddingLeft: `${8 + (item.level - 1) * 12}px` }" @click="scrollToHeading(item)">
@@ -453,6 +478,48 @@ function writeLocalDraft(articleId: string, updatedAt = Date.now()) {
 </template>
 
 <style scoped>
+.deleted-state {
+  max-width: var(--reading-width);
+  margin: 0 auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  padding: 40px;
+}
+
+.deleted-state h1 {
+  margin: 0 0 8px;
+  font-size: 24px;
+}
+
+.deleted-state p {
+  margin: 0 0 18px;
+  color: var(--muted);
+}
+
+.deleted-state a {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  padding: 0 14px;
+  text-decoration: none;
+}
+
+.deleted-state a:hover {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
+  color: var(--accent);
+}
+
+.deleted-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
 .editor-shell {
   display: grid;
   min-height: calc(100vh - 68px);

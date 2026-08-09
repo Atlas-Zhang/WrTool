@@ -18,6 +18,7 @@ export async function listArticles(status: ArticleStatus = 'draft'): Promise<Art
     .from('articles')
     .select('*')
     .eq('status', status)
+    .is('deleted_at', null)
     .order('updated_at', { ascending: false })
 
   if (error) throw error
@@ -193,9 +194,62 @@ export async function restoreArticle(id: string): Promise<Article> {
 }
 
 export async function deleteDraftArticle(id: string) {
-  const { error } = await supabase.from('articles').delete().eq('id', id).eq('status', 'draft')
+  const { error } = await supabase
+    .from('articles')
+    .update({ deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+    .eq('id', id)
+    .eq('status', 'draft')
+    .is('deleted_at', null)
   if (error) throw error
   await writeAudit('article_deleted', 'article', id)
+}
+
+export async function listDeletedArticles(): Promise<Article[]> {
+  const { data, error } = await supabase
+    .from('articles')
+    .select('*')
+    .not('deleted_at', 'is', null)
+    .order('deleted_at', { ascending: false })
+
+  if (error) throw error
+  return data as Article[]
+}
+
+export async function restoreDeletedArticle(id: string): Promise<Article> {
+  const { data, error } = await supabase
+    .from('articles')
+    .update({ deleted_at: null, updated_at: new Date().toISOString() })
+    .eq('id', id)
+    .not('deleted_at', 'is', null)
+    .select('*')
+    .single()
+
+  if (error) throw error
+  return data as Article
+}
+
+export async function permanentlyDeleteArticle(id: string) {
+  const { data: images, error: imagesError } = await supabase
+    .from('article_images')
+    .select('storage_path')
+    .eq('article_id', id)
+  if (imagesError) throw imagesError
+
+  if (images?.length) {
+    const { error: objectError } = await supabase.storage
+      .from('article-images')
+      .remove(images.map((image) => image.storage_path))
+    if (objectError) throw objectError
+  }
+
+  const { error } = await supabase
+    .from('articles')
+    .delete()
+    .eq('id', id)
+    .eq('status', 'draft')
+    .not('deleted_at', 'is', null)
+  if (error) throw error
+  await writeAudit('article_deleted', 'article', id, { permanent: true })
 }
 
 export async function listSnapshots(articleId: string): Promise<DraftSnapshot[]> {
@@ -302,7 +356,7 @@ export async function listGalleryImages(): Promise<GalleryImage[]> {
   const imageIds = images.map((image) => image.id)
   const { data: links, error: linkError } = await supabase
     .from('article_image_links')
-    .select('image_id, articles(id, title, updated_at)')
+    .select('image_id, articles(id, title, updated_at, deleted_at)')
     .in('image_id', imageIds)
 
   if (linkError) throw linkError
@@ -310,7 +364,7 @@ export async function listGalleryImages(): Promise<GalleryImage[]> {
   const articlesByImage = new Map<string, GalleryImage['articles']>()
   for (const link of links ?? []) {
     const article = Array.isArray(link.articles) ? link.articles[0] : link.articles
-    if (!article) continue
+    if (!article || article.deleted_at) continue
     const rows = articlesByImage.get(link.image_id) ?? []
     rows.push(article as GalleryImage['articles'][number])
     articlesByImage.set(link.image_id, rows)

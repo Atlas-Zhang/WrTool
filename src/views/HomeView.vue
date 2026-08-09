@@ -191,7 +191,7 @@ function requestDeleteArticle(article: Article) {
     type: 'article',
     article,
     title: `Delete "${article.title || 'Untitled'}"`,
-    description: 'This draft will be deleted permanently.',
+    description: 'This draft will be moved to Trash. You can restore it from Trash.',
   }
 }
 

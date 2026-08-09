@@ -27,6 +27,11 @@ export const router = createRouter({
       component: () => import('./views/ArchiveView.vue'),
     },
     {
+      path: '/trash',
+      name: 'trash',
+      component: () => import('./views/TrashView.vue'),
+    },
+    {
       path: '/gallery',
       name: 'gallery',
       component: () => import('./views/GalleryView.vue'),
