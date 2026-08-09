@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { FileText, Image, PencilLine } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight, FileText, Image, PencilLine } from 'lucide-vue-next'
 import { computed, onMounted, ref, watch } from 'vue'
 
 import AppShell from '@/components/AppShell.vue'
@@ -24,9 +24,18 @@ interface DayCell extends StatRow {
   level: number
 }
 
+interface CalendarDayCell {
+  key: string
+  day: number
+  row: StatRow | null
+  level: number
+}
+
 const activities = ref<WritingActivity[]>([])
 const selectedYear = ref(new Date().getFullYear())
 const selectedDayKey = ref('')
+const selectedMonthKey = ref('')
+const dayMonth = ref({ year: new Date().getFullYear(), month: new Date().getMonth() })
 
 const availableYears = computed(() => {
   const years = new Set([new Date().getFullYear()])
@@ -64,13 +73,35 @@ const monthLabels = computed(() => {
   return labels
 })
 
+const dayMonthKey = computed(() => formatMonthKey(dayMonth.value.year, dayMonth.value.month))
+const dayMonthLabel = computed(() =>
+  new Date(dayMonth.value.year, dayMonth.value.month, 1).toLocaleString(undefined, { year: 'numeric', month: 'long' }),
+)
+const dayCalendarCells = computed(() => buildDayCalendar(dayMonth.value.year, dayMonth.value.month))
+const dayListRows = computed(() => dailyRows.value.filter((row) => row.key.startsWith(dayMonthKey.value)))
+const monthCells = computed(() => {
+  const map = new Map(monthlyRows.value.map((row) => [row.key, row]))
+  const maxScore = Math.max(...monthlyRows.value.map(activityScore), 1)
+  return Array.from({ length: 12 }, (_, index) => {
+    const key = formatMonthKey(selectedYear.value, index)
+    const row = map.get(key) ?? null
+    return {
+      key,
+      label: new Date(selectedYear.value, index, 1).toLocaleString(undefined, { month: 'short' }),
+      row,
+      level: !row || activityScore(row) === 0 ? 0 : Math.min(4, Math.ceil((activityScore(row) / maxScore) * 4)),
+    }
+  })
+})
+const monthListRows = computed(() => monthlyRows.value.filter((row) => row.key.startsWith(String(selectedYear.value))))
+
 onMounted(async () => {
   activities.value = await getWritingActivity()
   selectedYear.value = availableYears.value[0] ?? new Date().getFullYear()
-  selectLatestActiveDay()
+  syncMonthViews()
 })
 
-watch(selectedYear, () => selectLatestActiveDay())
+watch(selectedYear, syncMonthViews)
 
 function buildRows(unit: 'day' | 'month' | 'year') {
   const map = new Map<string, StatRow>()
@@ -188,6 +219,60 @@ function selectLatestActiveDay() {
   selectedDayKey.value = latest?.key ?? formatKey(new Date(selectedYear.value, 0, 1), 'day')
 }
 
+function syncMonthViews() {
+  const year = selectedYear.value
+  const latest = monthlyRows.value.find((row) => row.events > 0 && row.key.startsWith(String(year)))
+  dayMonth.value = latest ? { year, month: Number(latest.key.slice(5, 7)) - 1 } : { year, month: 0 }
+  selectedMonthKey.value = latest?.key ?? formatMonthKey(year, 0)
+  selectLatestActiveDay()
+}
+
+function shiftDayMonth(delta: number) {
+  const next = new Date(dayMonth.value.year, dayMonth.value.month + delta, 1)
+  if (next.getFullYear() !== selectedYear.value) return
+  dayMonth.value = { year: next.getFullYear(), month: next.getMonth() }
+}
+
+function selectMonth(key: string) {
+  selectedMonthKey.value = key
+}
+
+function buildDayCalendar(year: number, monthIndex: number): Array<CalendarDayCell | null> {
+  const first = new Date(year, monthIndex, 1)
+  const start = first.getDay()
+  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate()
+  const map = new Map(dailyRows.value.map((row) => [row.key, row]))
+  const maxScore = Math.max(...dailyRows.value.map(activityScore), 1)
+  const cells: Array<CalendarDayCell | null> = []
+  for (let i = 0; i < start; i += 1) cells.push(null)
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    const dateKey = formatKey(new Date(year, monthIndex, day), 'day')
+    const row = map.get(dateKey) ?? null
+    cells.push({
+      key: dateKey,
+      day,
+      row,
+      level: !row || activityScore(row) === 0 ? 0 : Math.min(4, Math.ceil((activityScore(row) / maxScore) * 4)),
+    })
+  }
+  return cells
+}
+
+function formatMonthKey(year: number, monthIndex: number) {
+  return `${year}-${String(monthIndex + 1).padStart(2, '0')}`
+}
+
+function formatDateLabel(key: string) {
+  const [year, month, day] = key.split('-').map(Number)
+  const date = day ? new Date(year, month - 1, day) : new Date(year, month - 1, 1)
+  return date.toLocaleString(undefined, { year: 'numeric', month: 'short', ...(day ? { day: 'numeric' } : {}) })
+}
+
+function cellTitle(row: StatRow | null) {
+  if (!row || row.events === 0) return ''
+  return `${row.key}: ${row.events} events, ${signed(row.words)} words, ${signed(row.images)} images, ${row.created} created, ${row.updated} updated, ${row.archived} archived, ${row.restored} restored`
+}
+
 function signed(value: number) {
   return value > 0 ? `+${value}` : String(value)
 }
@@ -285,44 +370,126 @@ function signed(value: number) {
     </section>
 
     <section class="grid">
-      <div>
-        <h2>By day</h2>
-        <table>
-          <thead>
-            <tr><th>Day</th><th>Events</th><th>Articles</th><th>Words</th><th>Images</th></tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in dailyRows.slice(0, 14)" :key="row.key">
-              <td data-label="Day">{{ row.key }}</td><td data-label="Events">{{ row.events }}</td><td data-label="Articles">{{ row.articles }}</td><td data-label="Words">{{ row.words }}</td><td data-label="Images">{{ row.images }}</td>
-            </tr>
-          </tbody>
-        </table>
+      <div class="panel">
+        <header class="panel-head">
+          <h2>By day</h2>
+          <div class="cal-nav">
+            <button type="button" title="Previous month" @click="shiftDayMonth(-1)"><ChevronLeft :size="16" /></button>
+            <span>{{ dayMonthLabel }}</span>
+            <button type="button" title="Next month" @click="shiftDayMonth(1)"><ChevronRight :size="16" /></button>
+          </div>
+        </header>
+        <div class="cal-split">
+          <div class="calendar">
+            <div class="weekdays">
+              <span v-for="label in ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']" :key="label">{{ label }}</span>
+            </div>
+            <div class="day-grid">
+              <template v-for="(cell, index) in dayCalendarCells" :key="index">
+                <span v-if="cell === null" class="cal-cell"></span>
+                <button
+                  v-else
+                  type="button"
+                  class="day-cell"
+                  :class="{ selected: selectedDayKey === cell.key }"
+                  :data-level="cell.level"
+                  :title="cellTitle(cell.row)"
+                  @click="selectedDayKey = cell.key"
+                >
+                  <i>{{ cell.day }}</i>
+                  <b v-if="cell.row && cell.row.words !== 0">{{ signed(cell.row.words) }}</b>
+                  <b v-else-if="cell.row && cell.row.images !== 0">{{ signed(cell.row.images) }} img</b>
+                  <b v-else-if="cell.row">{{ cell.row.events }} ev</b>
+                </button>
+              </template>
+            </div>
+          </div>
+          <div class="list">
+            <p v-if="dayListRows.length === 0" class="list-empty">No writing days this month.</p>
+            <button
+              v-for="row in dayListRows"
+              :key="row.key"
+              type="button"
+              class="list-row"
+              :class="{ selected: selectedDayKey === row.key }"
+              @click="selectedDayKey = row.key"
+            >
+              <span class="list-main">
+                <strong>{{ formatDateLabel(row.key) }}</strong>
+                <small>{{ row.events }} events · {{ row.articles }} articles</small>
+              </span>
+              <span class="list-metrics">
+                <i class="words">{{ signed(row.words) }}</i>
+                <i class="images">{{ signed(row.images) }}</i>
+              </span>
+            </button>
+          </div>
+        </div>
       </div>
-      <div>
-        <h2>By month</h2>
-        <table>
-          <thead>
-            <tr><th>Month</th><th>Events</th><th>Articles</th><th>Created</th><th>Archived</th><th>Words</th><th>Images</th></tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in monthlyRows" :key="row.key">
-              <td data-label="Month">{{ row.key }}</td><td data-label="Events">{{ row.events }}</td><td data-label="Articles">{{ row.articles }}</td><td data-label="Created">{{ row.created }}</td><td data-label="Archived">{{ row.archived }}</td><td data-label="Words">{{ row.words }}</td><td data-label="Images">{{ row.images }}</td>
-            </tr>
-          </tbody>
-        </table>
+
+      <div class="panel">
+        <header class="panel-head">
+          <h2>By month</h2>
+        </header>
+        <div class="cal-split">
+          <div class="month-grid">
+            <button
+              v-for="cell in monthCells"
+              :key="cell.key"
+              type="button"
+              class="month-cell"
+              :class="{ selected: selectedMonthKey === cell.key }"
+              :data-level="cell.level"
+              :title="cellTitle(cell.row)"
+              @click="selectMonth(cell.key)"
+            >
+              <strong>{{ cell.label }}</strong>
+              <span v-if="cell.row" class="month-metrics">
+                <i>{{ cell.row.events }} events</i>
+                <i class="words">{{ signed(cell.row.words) }} words</i>
+                <i class="images">{{ signed(cell.row.images) }} imgs</i>
+              </span>
+            </button>
+          </div>
+          <div class="list">
+            <p v-if="monthListRows.length === 0" class="list-empty">No writing months this year.</p>
+            <button
+              v-for="row in monthListRows"
+              :key="row.key"
+              type="button"
+              class="list-row"
+              :class="{ selected: selectedMonthKey === row.key }"
+              @click="selectMonth(row.key)"
+            >
+              <span class="list-main">
+                <strong>{{ formatDateLabel(row.key) }}</strong>
+                <small>{{ row.events }} events · {{ row.articles }} articles</small>
+              </span>
+              <span class="list-metrics">
+                <i class="words">{{ signed(row.words) }}</i>
+                <i class="images">{{ signed(row.images) }}</i>
+              </span>
+            </button>
+          </div>
+        </div>
       </div>
-      <div>
-        <h2>By year</h2>
-        <table>
-          <thead>
-            <tr><th>Year</th><th>Events</th><th>Articles</th><th>Created</th><th>Archived</th><th>Words</th><th>Images</th></tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in yearlyRows" :key="row.key">
-              <td data-label="Year">{{ row.key }}</td><td data-label="Events">{{ row.events }}</td><td data-label="Articles">{{ row.articles }}</td><td data-label="Created">{{ row.created }}</td><td data-label="Archived">{{ row.archived }}</td><td data-label="Words">{{ row.words }}</td><td data-label="Images">{{ row.images }}</td>
-            </tr>
-          </tbody>
-        </table>
+
+      <div class="panel">
+        <header class="panel-head">
+          <h2>By year</h2>
+        </header>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Year</th><th>Events</th><th>Articles</th><th>Created</th><th>Archived</th><th>Words</th><th>Images</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in yearlyRows" :key="row.key">
+                <td data-label="Year">{{ row.key }}</td><td data-label="Events">{{ row.events }}</td><td data-label="Articles">{{ row.articles }}</td><td data-label="Created">{{ row.created }}</td><td data-label="Archived">{{ row.archived }}</td><td data-label="Words">{{ row.words }}</td><td data-label="Images">{{ row.images }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </section>
   </AppShell>
@@ -592,17 +759,265 @@ small {
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
 }
 
-.grid > div {
-  overflow-x: auto;
+.panel {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
   padding: 22px;
 }
 
-.grid > div:first-child {
-  grid-column: 1 / -1;
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.panel-head h2 {
+  font-size: 20px;
+}
+
+.cal-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cal-nav button {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  padding: 0;
+}
+
+.cal-nav span {
+  min-width: 128px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 650;
+  text-align: center;
+}
+
+.cal-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
+  gap: 18px;
+  align-items: start;
+  min-width: 0;
+}
+
+.calendar,
+.month-grid {
+  min-width: 0;
+}
+
+.weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+}
+
+.day-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+}
+
+.cal-cell,
+.day-cell {
+  min-height: 56px;
+}
+
+.cal-cell {
+  border: 0;
+  background: transparent;
+}
+
+.day-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 4px;
+}
+
+.day-cell i {
+  font-style: normal;
+  font-size: 13px;
+  font-weight: 750;
+}
+
+.day-cell b {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.day-cell[data-level='1'],
+.month-cell[data-level='1'] {
+  background: #b8e6c7;
+}
+
+.day-cell[data-level='2'],
+.month-cell[data-level='2'] {
+  background: #6dca8a;
+}
+
+.day-cell[data-level='3'],
+.month-cell[data-level='3'] {
+  background: #2fa35a;
+}
+
+.day-cell[data-level='4'],
+.month-cell[data-level='4'] {
+  background: #176c38;
+  color: #fff;
+}
+
+.day-cell[data-level='4'] b,
+.month-cell[data-level='4'] .month-metrics i {
+  color: #fff;
+}
+
+.month-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.month-cell {
+  display: grid;
+  min-height: 86px;
+  align-content: center;
+  justify-items: center;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 10px;
+  text-align: center;
+}
+
+.month-cell strong {
+  font-size: 13px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.month-metrics {
+  display: grid;
+  gap: 2px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.month-metrics .words {
+  color: var(--accent);
+  font-weight: 750;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 340px;
+  overflow: auto;
+  padding-right: 4px;
+}
+
+.day-cell.selected,
+.month-cell.selected,
+.list-row.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 10px 12px;
+  text-align: left;
+}
+
+.list-row.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.list-main {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.list-main strong {
+  overflow: hidden;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list-main small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.list-metrics {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.list-metrics i {
+  font-style: normal;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.list-metrics .words {
+  color: var(--accent);
+}
+
+.list-metrics .images {
+  color: var(--muted);
+}
+
+.list-empty {
+  margin: 0;
+  color: var(--muted);
+  padding: 18px;
+  text-align: center;
+}
+
+.table-wrap {
+  overflow-x: auto;
 }
 
 table {
@@ -640,6 +1055,21 @@ th {
   .year-filter button {
     min-width: 74px;
     padding: 0 14px;
+  }
+}
+
+@media (max-width: 760px) {
+  .cal-split {
+    grid-template-columns: 1fr;
+  }
+
+  .cal-cell,
+  .day-cell {
+    min-height: 44px;
+  }
+
+  .list {
+    max-height: none;
   }
 }
 
@@ -751,7 +1181,7 @@ th {
     gap: 12px;
   }
 
-  .grid > div {
+  .panel {
     overflow: visible;
     padding: 14px;
   }
