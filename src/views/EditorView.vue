@@ -266,6 +266,8 @@ async function handleLineKeydown(event: KeyboardEvent, index: number) {
   const textarea = event.currentTarget as HTMLTextAreaElement
 
   if (event.key === 'ArrowUp') {
+    const boundaries = caretLineBoundaries(textarea, textarea.selectionStart)
+    if (boundaries.lineAbove) return
     event.preventDefault()
     desiredColumn = textarea.selectionStart
     await activateLine(index - 1, desiredColumn)
@@ -273,6 +275,8 @@ async function handleLineKeydown(event: KeyboardEvent, index: number) {
   }
 
   if (event.key === 'ArrowDown') {
+    const boundaries = caretLineBoundaries(textarea, textarea.selectionStart)
+    if (boundaries.lineBelow) return
     event.preventDefault()
     desiredColumn = textarea.selectionStart
     await activateLine(index + 1, desiredColumn)
@@ -305,6 +309,49 @@ function resizeLine(textarea?: HTMLTextAreaElement | null) {
   if (!textarea) return
   textarea.style.height = 'auto'
   textarea.style.height = `${textarea.scrollHeight}px`
+}
+
+function caretLineBoundaries(textarea: HTMLTextAreaElement, position: number) {
+  const styles = window.getComputedStyle(textarea)
+  const mirror = document.createElement('div')
+  mirror.setAttribute('aria-hidden', 'true')
+  mirror.style.cssText = [
+    'position:absolute',
+    'visibility:hidden',
+    'top:0',
+    'left:-9999px',
+    'white-space:pre-wrap',
+    'box-sizing:border-box',
+    `width:${textarea.clientWidth}px`,
+    `font-family:${styles.fontFamily}`,
+    `font-size:${styles.fontSize}`,
+    `font-weight:${styles.fontWeight}`,
+    `letter-spacing:${styles.letterSpacing}`,
+    `line-height:${styles.lineHeight}`,
+    `padding-top:${styles.paddingTop}`,
+    `padding-right:${styles.paddingRight}`,
+    `padding-bottom:${styles.paddingBottom}`,
+    `padding-left:${styles.paddingLeft}`,
+  ].join(';')
+
+  const before = document.createElement('span')
+  before.textContent = textarea.value.slice(0, position)
+  const marker = document.createElement('span')
+  marker.textContent = '\u200b'
+  const after = document.createElement('span')
+  after.textContent = textarea.value.slice(position)
+  mirror.append(before, marker, after)
+  document.body.appendChild(mirror)
+  const beforeRect = before.getBoundingClientRect()
+  const markerRect = marker.getBoundingClientRect()
+  const afterRect = after.getBoundingClientRect()
+  document.body.removeChild(mirror)
+
+  const lineHeight = markerRect.height || 1
+  return {
+    lineAbove: beforeRect.height > lineHeight * 1.5,
+    lineBelow: afterRect.height > lineHeight * 1.5,
+  }
 }
 
 async function enableSourceMode() {
